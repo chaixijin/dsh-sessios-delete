@@ -1,0 +1,29 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build host and client bundles
+        run: npm run build
+      - name: Run tests
+        run: npm test
+      - name: Verify committed bundles match source
+        run: git diff --exit-code -- lib
+      - name: Verify host bundle loads under the fork id
+        run: node -e "import('./lib/index.js').then(m => { if (m.name !== 'dsh-sessios-delete') process.exit(1); }).catch(e => { console.error(e); process.exit(1); })"
