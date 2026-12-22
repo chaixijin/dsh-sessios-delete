@@ -103,7 +103,7 @@ const RAW_RESULT = {
 
 // ---------------------------------------------------------------- 扫描与总览
 
-test('常量：导航五项、500 文件上限、四个接口路径（无 /api 前缀）', () => {
+test('常量：导航五项、500 文件上限、五个接口路径（无 /api 前缀）', () => {
   assert.deepEqual(C.CLEANUP_VIEWS.map((v) => v.id), ['overview', 'sessions', 'trash', 'orphans', 'history'])
   assert.deepEqual(C.CLEANUP_VIEWS.map((v) => v.label), ['总览', '会话', '回收站', '无主文件', '清理记录'])
   assert.equal(C.CLEANUP_MAX_FILES, 500)
@@ -112,6 +112,7 @@ test('常量：导航五项、500 文件上限、四个接口路径（无 /api �
     plan: '/archived-sessions/cleanup/plan',
     execute: '/archived-sessions/cleanup/execute',
     history: '/archived-sessions/cleanup/history',
+    reveal: '/archived-sessions/cleanup/reveal',
   })
 })
 
@@ -841,10 +842,10 @@ function fakeFetch(responder) {
 }
 const jsonRes = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body })
 
-test('createCleanupApi：四个方法都走冻结契约的 /archived-sessions/cleanup/* 路径，扫描请求体恒为 {}', async () => {
+test('createCleanupApi：五个方法都走冻结契约的 /archived-sessions/cleanup/* 路径，扫描请求体恒为 {}', async () => {
   const f = fakeFetch((path) => jsonRes(200, path === C.CLEANUP_ENDPOINTS.history ? { ok: true, items: [] } : { ok: true, path }))
   const api = C.createCleanupApi(f)
-  assert.deepEqual(Object.keys(api).sort(), ['execute', 'history', 'plan', 'scan'])
+  assert.deepEqual(Object.keys(api).sort(), ['execute', 'history', 'plan', 'reveal', 'scan'])
 
   assert.deepEqual(await api.scan(), { ok: true, path: C.CLEANUP_ENDPOINTS.scan })
   assert.equal(f.calls[0].method, 'POST')
@@ -879,7 +880,12 @@ test('createCleanupApi：四个方法都走冻结契约的 /archived-sessions/cl
   assert.equal(h.path, C.CLEANUP_ENDPOINTS.history)
   assert.equal(h.body, undefined)
   assert.equal(h.headers.Accept, 'application/json')
-  assert.equal(f.calls.length, 9)
+  await api.reveal(report.path)
+  const rv = f.calls[9]
+  assert.equal(rv.method, 'POST')
+  assert.equal(rv.path, C.CLEANUP_ENDPOINTS.reveal)
+  assert.equal(rv.body, JSON.stringify({ path: report.path }))
+  assert.equal(f.calls.length, 10)
 })
 
 test('createCleanupApi：网络失败、非 2xx、DSM 错误码、非 JSON、畸形成功体都被转成带 code 的 Error', async () => {
@@ -1100,7 +1106,7 @@ test('界面契约（结果诚实）：区分成功但有问题、历史写入�
 
 test('界面契约（清理记录）：按服务端顺序显示、可展开、可导出 JSON，有空/错误/加载态且无伪造记录', () => {
   assert.match(ui, /清理记录/)
-  assert.match(ui, /export function HistoryView\(\{ items, busy, error, loaded, warning, onReload \}\)/)
+  assert.match(ui, /export function HistoryView\(\{ items, busy, error, loaded, warning, onReload, api \}\)/)
   assert.match(ui, /const list = Array\.isArray\(items\) \? items : \[\]/)
   assert.match(ui, /list\.map\(\(item, idx\) => \{/)
   assert.equal(/list\.(sort|reverse|splice)\(/.test(ui), false, '历史顺序必须保持服务端给的新到旧')
@@ -1108,7 +1114,7 @@ test('界面契约（清理记录）：按服务端顺序显示、可展开、�
   assert.match(ui, /aria-controls=\{bodyId\}/)
   assert.match(ui, /type='button'[^>]*className='cwc-hist-head'|className='cwc-hist-head'/)
   assert.match(ui, /展开查看跳过、失败原因或提示/)
-  assert.match(ui, /\{open \? <div className='cwc-hist-body' id=\{bodyId\}><ResultDetails result=\{item\} \/><\/div> : null\}/)
+  assert.match(ui, /\{open \? <div className='cwc-hist-body' id=\{bodyId\}><ResultDetails result=\{item\} api=\{api\} \/><\/div> : null\}/)
   assert.match(ui, /导出 JSON/)
   assert.match(ui, /historyToJSON\(list\)/)
   assert.match(ui, /historyExportFilename\(\)/)
@@ -1500,4 +1506,72 @@ test('挂载交互（结果未知）：执行断网后保留同一对话框、�
   } finally {
     await flow.unmount()
   }
+})
+
+test('挂载交互（打开所在文件夹）：按钮不改勾选状态，调 api.reveal(stored path)，并显示成功/失败听见的回执', async () => {
+  const rt = await getDomRuntime()
+  const calls = []
+  let revealImpl = async (path) => ({ ok: true, path, folder: 'D:/work/alpha', selected: true })
+  const api = { ...safeOnlyApi({ plan: [], execute: [] }, async () => { throw new Error('unused') }), reveal: (path) => { calls.push(path); return revealImpl(path) } }
+  const flow = await mountOrphanFlow(rt, api)
+  const findReveal = (path) => Array.from(flow.container.querySelectorAll('button.cwc-reveal-btn')).find((b) => b.getAttribute('aria-label') === '打开所在文件夹：' + path)
+  try {
+    const btn = findReveal(report.path)
+    assert.ok(btn, '每个带路径的文件行都应有打开所在文件夹按钮')
+    const checkbox = Array.from(flow.container.querySelectorAll('input[type="checkbox"]')).find((el) => (el.getAttribute('aria-label') || '').includes(report.name))
+    assert.equal(checkbox.checked, false)
+    await settle(rt, () => btn.click())
+    assert.deepEqual(calls, [report.path])
+    assert.equal(checkbox.checked, false, '打开文件夹不能顺带勾选文件')
+    const toast = flow.container.querySelector('.cwc-reveal-toast')
+    assert.ok(toast); assert.equal(toast.getAttribute('role'), 'status'); assert.match(toast.textContent, /已打开所在文件夹.*D:\/work\/alpha/)
+
+    revealImpl = async () => { const e = new Error('folder gone'); e.code = 'DSM_CLEANUP_REVEAL_FOLDER_MISSING'; throw e }
+    const other = findReveal(o1app.path)
+    assert.ok(other)
+    await settle(rt, () => other.click())
+    assert.deepEqual(calls, [report.path, o1app.path])
+    const alert = flow.container.querySelector('.cwc-reveal-toast')
+    assert.ok(alert); assert.equal(alert.getAttribute('role'), 'alert')
+    assert.match(alert.textContent, /这个文件所在的文件夹已经不存在/)
+    assert.equal(flow.container.querySelector('[role="dialog"]'), null, '核实操作不应打开清理对话框')
+    assert.equal(checkbox.checked, false)
+  } finally { await flow.unmount() }
+})
+
+test('挂载交互（打开所在文件夹）：请求期间禁用并忽略重复点击，完成后恢复', async () => {
+  const rt = await getDomRuntime()
+  let resolveReveal; let calls = 0
+  const api = { ...safeOnlyApi({ plan: [], execute: [] }, async () => { throw new Error('unused') }), reveal: (path) => { calls++; return new Promise((resolve) => { resolveReveal = resolve }) } }
+  const flow = await mountOrphanFlow(rt, api)
+  try {
+    const btn = Array.from(flow.container.querySelectorAll('button.cwc-reveal-btn')).find((b) => b.getAttribute('aria-label') === '打开所在文件夹：' + report.path)
+    assert.ok(btn)
+    await settle(rt, () => btn.click())
+    assert.equal(calls, 1); assert.equal(btn.disabled, true); assert.match(btn.textContent, /打开中/)
+    await settle(rt, () => btn.click())
+    assert.equal(calls, 1, '打开中不能重复发起请求')
+    await settle(rt, () => { resolveReveal({ ok: true, path: report.path, folder: 'D:/work/alpha', selected: true }) })
+    assert.equal(btn.disabled, false); assert.match(btn.textContent, /打开所在文件夹/)
+    assert.equal(flow.container.querySelector('.cwc-reveal-toast').getAttribute('role'), 'status')
+  } finally { await flow.unmount() }
+})
+
+test('挂载交互（打开所在文件夹）：清理记录展开文件后也能调用 reveal，并带 api 透传', async () => {
+  const rt = await getDomRuntime()
+  const calls = []
+  const api = { reveal: async (path) => { calls.push(path); return { ok: true, path, folder: 'D:/work/alpha', selected: false } } }
+  const container = rt.document.createElement('div'); rt.document.body.appendChild(container)
+  const root = rt.client.createRoot(container)
+  try {
+    await settle(rt, () => root.render(rt.React.createElement(rt.ui.HistoryView, { items: [orphanOnlyResultRaw()], busy: false, error: null, loaded: true, warning: null, onReload: () => {}, api })))
+    const head = container.querySelector('.cwc-hist-head')
+    assert.ok(head)
+    await settle(rt, () => head.click())
+    const btn = Array.from(container.querySelectorAll('button.cwc-reveal-btn')).find((b) => b.getAttribute('aria-label') === '打开所在文件夹：' + report.path)
+    assert.ok(btn && !btn.disabled, '展开清理记录后应有可用的核实按钮')
+    await settle(rt, () => btn.click())
+    assert.deepEqual(calls, [report.path])
+    assert.equal(container.querySelector('.cwc-reveal-toast').getAttribute('role'), 'status')
+  } finally { await settle(rt, () => root.unmount()); container.remove() }
 })

@@ -19,6 +19,7 @@ const SCAN = '/archived-sessions/cleanup/scan'
 const PLAN = '/archived-sessions/cleanup/plan'
 const EXECUTE = '/archived-sessions/cleanup/execute'
 const HISTORY = '/archived-sessions/cleanup/history'
+const REVEAL = '/archived-sessions/cleanup/reveal'
 const trashIndex = () => join(root, 'trash', 'index.json')
 const historyFile = () => join(root, 'state', 'cleanup-history.json')
 const rewindDir = () => join(root, 'rewind-snapshots')
@@ -455,4 +456,11 @@ test('legacy artifact preview and purge routes remain compatible alongside v4 hi
   assert.ok(finalScan.groups.every((g) => g.files.every((f) => f.allowed === false)))
   assert.equal(finalScan.summary.sessions, 3); assert.equal(finalScan.summary.trashSessions, 0); assert.equal(finalScan.summary.orphanSessions, 3)
   assert.equal(finalScan.summary.candidateFiles, 0); assert.equal(finalScan.summary.candidateBytes, 0); assert.equal(finalScan.summary.ledgers, 3)
+})
+
+test('reveal route validates input and refuses a path outside every scan/history allowlist without launching Explorer', async () => {
+  const invalid = await call(REVEAL, { path: 'relative/not-allowed.txt' })
+  assert.equal(invalid.status, 400); assert.equal(invalid.body.ok, false); assert.equal(invalid.body.code, 'DSM_CLEANUP_INVALID')
+  const unknown = await call(REVEAL, { path: join(root, 'exists-but-never-listed.txt') })
+  assert.equal(unknown.status, 409); assert.equal(unknown.body.ok, false); assert.equal(unknown.body.code, 'DSM_CLEANUP_REVEAL_UNKNOWN')
 })

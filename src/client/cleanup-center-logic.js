@@ -8,6 +8,7 @@ export const CLEANUP_ENDPOINTS = {
   plan: '/archived-sessions/cleanup/plan',
   execute: '/archived-sessions/cleanup/execute',
   history: '/archived-sessions/cleanup/history',
+  reveal: '/archived-sessions/cleanup/reveal',
 }
 
 export const CLEANUP_VIEWS = [
@@ -535,6 +536,9 @@ export const CLEANUP_ERROR_TEXT = {
   DSM_CLEANUP_PLAN_STALE: '计划生成后文件或会话状态又发生了变化，服务端已拒绝执行，没有删除任何内容。请重新扫描后生成新计划。',
   DSM_CLEANUP_INVALID: '清理请求没有通过校验。没有删除任何内容，请重新扫描并重新选择。',
   DSM_CLEANUP_NOT_FOUND: '没有找到清理接口，当前后端版本可能还不支持清理中心。',
+  DSM_CLEANUP_REVEAL_UNKNOWN: '无法打开文件夹：当前扫描结果已过期，或这个文件不在扫描结果和清理记录中。请重新扫描后再试。',
+  DSM_CLEANUP_REVEAL_FOLDER_MISSING: '无法打开文件夹：这个文件所在的文件夹已经不存在。请重新扫描确认当前状态。',
+  DSM_CLEANUP_REVEAL_FAILED: '未能调起系统文件管理器。请确认 DSH 运行在桌面会话中，或手动打开这个文件的路径。',
   NETWORK: '无法连接到 DSH 服务，请检查服务是否仍在运行后重试。',
   BAD_RESPONSE: '服务端返回了无法识别的内容，请稍后重试。',
 }
@@ -607,6 +611,7 @@ export function createCleanupApi(fetchImpl) {
     plan: (body) => request('POST', CLEANUP_ENDPOINTS.plan, body || {}),
     execute: (body) => request('POST', CLEANUP_ENDPOINTS.execute, body || {}),
     history: () => request('GET', CLEANUP_ENDPOINTS.history),
+    reveal: (path) => request('POST', CLEANUP_ENDPOINTS.reveal, { path }),
   }
 }
 

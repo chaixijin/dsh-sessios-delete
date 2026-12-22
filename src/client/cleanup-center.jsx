@@ -136,7 +136,9 @@ button.cwc-card:hover{border-color:var(--dsw-alias-border-l4);background:var(--d
 .cwc-group-chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center}
 .cwc-group-head .cwc-btn{min-height:28px;padding:0 10px;font-size:11.5px}
 .cwc-files{display:flex;flex-direction:column;min-width:0}
-.cwc-file{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);min-width:0;cursor:pointer;transition:background-color .12s ease}
+.cwc-file{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-bottom:1px solid var(--dsw-alias-border-l1);min-width:0;cursor:default;transition:background-color .12s ease}
+.cwc-file-hit{display:flex;align-items:flex-start;gap:10px;flex:1 1 auto;min-width:0;cursor:pointer}
+.cwc-file-off .cwc-file-hit{cursor:default}
 .cwc-file:last-child{border-bottom:none}
 .cwc-file:hover{background:color-mix(in srgb,var(--dsw-alias-interactive-bg-hover) 60%,transparent)}
 .cwc-file-review{box-shadow:inset 3px 0 0 var(--cwc-review)}
@@ -154,6 +156,9 @@ button.cwc-card:hover{border-color:var(--dsw-alias-border-l4);background:var(--d
 .cwc-file-path{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;line-height:1.55;color:var(--dsw-alias-label-tertiary);overflow-wrap:anywhere}
 .cwc-file-reason{font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
 .cwc-file-review .cwc-file-reason{color:var(--cwc-review)}
+.cwc-reveal-btn{flex:none;min-height:28px;padding:0 9px;font-size:11px;align-self:flex-start}
+.cwc-planrow .cwc-reveal-btn,.cwc-list-row .cwc-reveal-btn{min-height:24px;padding:0 7px;font-size:11px;align-self:center}
+.cwc-reveal-toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:1200;width:max-content;max-width:min(640px,calc(100vw - 24px));box-shadow:0 10px 30px rgb(0 0 0/.25);pointer-events:none;margin:0}
 .cwc-actionbar{position:sticky;bottom:8px;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:10px 12px;flex-wrap:wrap;padding:10px 12px 10px 16px;border:1px solid var(--dsw-alias-border-l3);border-radius:14px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 93%,transparent);backdrop-filter:blur(10px);box-shadow:0 6px 20px rgb(0 0 0/.12)}
 .cwc-actionbar-info{font-size:12.5px;line-height:1.55;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}
 .cwc-actionbar-info strong{color:var(--dsw-alias-label-primary);font-weight:680}
@@ -245,6 +250,49 @@ import {
 export function TierBadge({ tier }) {
   const meta = tierMeta(tier)
   return <span className={'cwc-badge cwc-badge-' + meta.tone} title={meta.hint}>{meta.label}</span>
+}
+
+export function RevealNotice({ note }) {
+  if (!note) return null
+  return (
+    <div className={'cwc-reveal-toast cwc-alert ' + (note.ok ? 'cwc-alert-info' : 'cwc-alert-warn')} role={note.ok ? 'status' : 'alert'} aria-live={note.ok ? 'polite' : 'assertive'}>
+      <div className='cwc-alert-main'>{note.text}</div>
+    </div>
+  )
+}
+
+// Opening a folder is read-only and deliberately separate from selection: the
+// button is a sibling of the checkbox label, never a control nested in it.
+export function FolderRevealButton({ api, path, onResult, disabled }) {
+  const [busy, setBusy] = useState(false)
+  const aliveRef = useRef(true)
+  const busyRef = useRef(false)
+  useEffect(() => {
+    aliveRef.current = true
+    return () => { aliveRef.current = false }
+  }, [])
+  const open = async (e) => {
+    if (e) { e.preventDefault(); e.stopPropagation() }
+    if (busyRef.current || disabled || !path || !api || typeof api.reveal !== 'function') return
+    busyRef.current = true
+    setBusy(true)
+    if (onResult) onResult(null)
+    try {
+      const res = await api.reveal(path)
+      if (!aliveRef.current) return
+      if (onResult) onResult({ ok: true, text: '已打开所在文件夹：' + (res && res.folder ? res.folder : path) })
+    } catch (err) {
+      if (aliveRef.current && onResult) onResult({ ok: false, text: describeCleanupError(err) })
+    } finally {
+      busyRef.current = false
+      if (aliveRef.current) setBusy(false)
+    }
+  }
+  return (
+    <button type='button' className='cwc-btn cwc-btn-ghost cwc-reveal-btn' onClick={open} disabled={!!disabled || busy || !path || !api || typeof api.reveal !== 'function'} title='在系统文件管理器中显示这个文件；文件已不存在时只打开所在文件夹' aria-label={'打开所在文件夹：' + (path || '')}>
+      {busy ? '打开中…' : '打开所在文件夹'}
+    </button>
+  )
 }
 
 function statusTone(status) {
@@ -481,9 +529,10 @@ export function OrphanWorkspace({ scan, busy, error, onRescan, api, onExecuted, 
   const [sort, setSort] = useState('size-desc')
   const [selected, setSelected] = useState({})
   const [notice, setNotice] = useState(null)
+  const [revealNote, setRevealNote] = useState(null)
   const [dialogReq, setDialogReq] = useState(null)
   const scanId = scan && scan.scanId ? scan.scanId : ''
-  useEffect(() => { setSelected({}); setNotice(null) }, [scanId])
+  useEffect(() => { setSelected({}); setNotice(null); setRevealNote(null) }, [scanId])
   const rows = useMemo(() => orphanRows(scan), [scan])
   const stats = useMemo(() => orphanStats(scan), [scan])
   const counts = useMemo(() => countTiers(rows), [rows])
@@ -528,6 +577,7 @@ export function OrphanWorkspace({ scan, busy, error, onRescan, api, onExecuted, 
   const planHint = !scanIsExecutable(scan) ? '扫描不完整或不可用，请先重新扫描' : sel.overLimit ? '选择超过上限，请减少到 ' + CLEANUP_MAX_FILES + ' 个以内' : sel.count === 0 ? '先勾选要清理的文件' : '列出将清理的文件并再次确认'
   return (
     <div className='cwc-view' aria-label='无主文件'>
+      <RevealNotice note={revealNote} />
       <div className='cwc-view-head'>
         <div>
           <h3 className='cwc-h3'>无主文件</h3>
@@ -667,7 +717,8 @@ export function OrphanWorkspace({ scan, busy, error, onRescan, api, onExecuted, 
                             const meta = tierMeta(row.tier)
                             const cls = 'cwc-file cwc-file-' + row.tier + (checked ? ' cwc-file-on' : '') + (selectable ? '' : ' cwc-file-off')
                             return (
-                              <label key={key} className={cls} title={selectable ? undefined : meta.hint}>
+                              <div key={key} className={cls} title={selectable ? undefined : meta.hint}>
+                                <label className='cwc-file-hit'>
                                 <input type='checkbox' className='cwc-file-check' checked={checked} disabled={!selectable} onChange={() => onToggle(row)} aria-label={(selectable ? '选择 ' : '不可选择：') + meta.label + '文件 ' + (row.name || row.path)} />
                                 <span className='cwc-file-main'>
                                   <span className='cwc-file-top'>
@@ -678,7 +729,9 @@ export function OrphanWorkspace({ scan, busy, error, onRescan, api, onExecuted, 
                                   <span className='cwc-file-path'>{row.path || '路径未知'}</span>
                                   <span className='cwc-file-reason'>{reasonText(row.reason)}{row.sharedWith && row.sharedWith.length > 0 ? '（共享会话：' + row.sharedWith.join('、') + '）' : ''}</span>
                                 </span>
-                              </label>
+                                </label>
+                                {row.path ? <FolderRevealButton api={api} path={row.path} onResult={setRevealNote} /> : null}
+                              </div>
                             )
                           })}
                         </div>
@@ -778,11 +831,14 @@ export function TrashWorkspace({ trash, trashSettings, trashBusy, trashCheck, ca
   )
 }
 
-function ResultDetails({ result }) {
+function ResultDetails({ result, api }) {
+  const [revealNote, setRevealNote] = useState(null)
+  useEffect(() => { setRevealNote(null) }, [result])
   if (!result) return null
   const c = result.counts || {}
   return (
     <>
+      <RevealNotice note={revealNote} />
       <dl className='cwc-kv'>
         <div><dt>删除会话</dt><dd>{c.purgeSessions || 0}</dd></div>
         <div><dt>清理文件</dt><dd>{c.cleanedFiles || 0}</dd></div>
@@ -826,6 +882,7 @@ function ResultDetails({ result }) {
                 {it.reason ? <span>{reasonText(it.reason)}</span> : null}
                 {it.error ? <span>错误：{it.error}</span> : null}
                 {it.path ? <span className='cwc-mono'>{it.path}</span> : null}
+                {it.path && api ? <FolderRevealButton api={api} path={it.path} onResult={setRevealNote} /> : null}
               </li>
             ))}
           </ul>
@@ -849,7 +906,7 @@ function ResultDetails({ result }) {
   )
 }
 
-export function HistoryView({ items, busy, error, loaded, warning, onReload }) {
+export function HistoryView({ items, busy, error, loaded, warning, onReload, api }) {
   const list = Array.isArray(items) ? items : []
   const [expanded, setExpanded] = useState({})
   const [exportNote, setExportNote] = useState(null)
@@ -923,7 +980,7 @@ export function HistoryView({ items, busy, error, loaded, warning, onReload }) {
                   <span className='cwc-hist-sum'>{historySummaryText(item)}{trouble ? ' · 展开查看跳过、失败原因或提示' : ''}</span>
                   <span className='cwc-hist-chev' aria-hidden='true'>▼</span>
                 </button>
-                {open ? <div className='cwc-hist-body' id={bodyId}><ResultDetails result={item} /></div> : null}
+                {open ? <div className='cwc-hist-body' id={bodyId}><ResultDetails result={item} api={api} /></div> : null}
               </article>
             )
           })}
@@ -933,13 +990,14 @@ export function HistoryView({ items, busy, error, loaded, warning, onReload }) {
   )
 }
 
-function FilePickRow({ row, checked, onToggle }) {
+function FilePickRow({ row, checked, onToggle, api, onResult }) {
   const selectable = isSelectable(row)
   const active = checked === true && selectable
   const meta = tierMeta(row.tier)
   const cls = 'cwc-file cwc-file-' + row.tier + (active ? ' cwc-file-on' : '') + (selectable ? '' : ' cwc-file-off')
   return (
-    <label className={cls} title={selectable ? undefined : meta.hint}>
+    <div className={cls} title={selectable ? undefined : meta.hint}>
+      <label className='cwc-file-hit'>
       <input type='checkbox' className='cwc-file-check' checked={active} disabled={!selectable} onChange={() => onToggle(row)} aria-label={(selectable ? '选择 ' : '不可选择：') + meta.label + '文件 ' + (row.name || row.path)} />
       <span className='cwc-file-main'>
         <span className='cwc-file-top'>
@@ -950,7 +1008,9 @@ function FilePickRow({ row, checked, onToggle }) {
         <span className='cwc-file-path'>{row.path || '路径未知'}</span>
         <span className='cwc-file-reason'>{reasonText(row.reason)}</span>
       </span>
-    </label>
+      </label>
+      {row.path ? <FolderRevealButton api={api} path={row.path} onResult={onResult} /> : null}
+    </div>
   )
 }
 
@@ -966,6 +1026,7 @@ export function CleanupPlanDialog({ mode, request, api, onClose, onExecuted, onR
   const [confirmReview, setConfirmReview] = useState(false)
   const [error, setError] = useState(null)
   const [result, setResult] = useState(null)
+  const [revealNote, setRevealNote] = useState(null)
   const [historyWarning, setHistoryWarning] = useState(null)
   const dialogRef = useRef(null)
   const headingRef = useRef(null)
@@ -1085,6 +1146,7 @@ export function CleanupPlanDialog({ mode, request, api, onClose, onExecuted, onR
   // 每次进入新阶段都把焦点移到对话框标题（tabIndex=-1 只可编程聚焦），
   // 让读屏用户听到「生成计划 → 确认 → 执行中 → 结果 / 错误」的变化。
   useEffect(() => {
+    setRevealNote(null)
     const el = headingRef.current
     if (el && typeof el.focus === 'function') { try { el.focus({ preventScroll: true }) } catch (e) { try { el.focus() } catch (e2) {} } }
   }, [phase])
@@ -1185,6 +1247,7 @@ export function CleanupPlanDialog({ mode, request, api, onClose, onExecuted, onR
           <button type='button' className='cwc-dialog-x' aria-label='关闭' title={phase === 'executing' ? '清理执行中，暂不能关闭' : '关闭'} onClick={close} disabled={phase === 'executing'}>×</button>
         </div>
         <div className='cwc-dialog-body'>
+          <RevealNotice note={revealNote} />
           {phase === 'load' ? (
             <p className='cwc-note' role='status'>正在读取最新扫描结果，确认这些回收站会话还残留哪些文件…</p>
           ) : null}
@@ -1231,7 +1294,7 @@ export function CleanupPlanDialog({ mode, request, api, onClose, onExecuted, onR
                             </span>
                           </div>
                           <div className='cwc-files'>
-                            {g.files.map((row) => <FilePickRow key={fileKey(row)} row={row} checked={picked[fileKey(row)] === true} onToggle={togglePick} />)}
+                            {g.files.map((row) => <FilePickRow key={fileKey(row)} row={row} checked={picked[fileKey(row)] === true} onToggle={togglePick} api={api} onResult={setRevealNote} />)}
                           </div>
                         </section>
                       ))}
@@ -1287,6 +1350,7 @@ export function CleanupPlanDialog({ mode, request, api, onClose, onExecuted, onR
                               <span className='cwc-list-name'>{r.name || r.path}</span>
                               <span className='cwc-file-size'>{r.sizeNow != null ? formatBytes(r.sizeNow) : '大小未知'}</span>
                               <span className='cwc-mono'>{r.path}</span>
+                              {r.path ? <FolderRevealButton api={api} path={r.path} onResult={setRevealNote} /> : null}
                             </div>
                           ))}
                         </div>
@@ -1337,7 +1401,7 @@ export function CleanupPlanDialog({ mode, request, api, onClose, onExecuted, onR
                 <span className='cwc-result-freed'>{formatBytes(result.counts.freedBytes)}</span>
               </div>
               {historyWarning ? <div className='cwc-alert cwc-alert-warn' role='alert'><div className='cwc-alert-main'><p className='cwc-alert-title'>清理已执行，但写入清理记录失败</p><span>{historyWarning}。上面的结果来自本次执行响应；刷新后若记录缺失，请以此结果为准。</span></div></div> : null}
-              <ResultDetails result={result} />
+              <ResultDetails result={result} api={api} />
               <div className='cwc-dialog-foot'>
                 {onOpenHistory ? <button type='button' className='cwc-btn' onClick={() => { onOpenHistory(); close() }}>查看清理记录</button> : null}
                 <button type='button' className='cwc-btn cwc-btn-primary' onClick={close}>完成</button>

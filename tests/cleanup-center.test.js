@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, unlink, writeFi
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
+import { EventEmitter } from 'node:events'
 import { createCleanupCenter, readProjectionMeta, runLegacyArtifactCleanup, HISTORY_LIMIT } from '../src/cleanup-center.js'
 import { verifyCleanupTarget } from '../src/trash-artifacts.js'
 
@@ -399,6 +400,121 @@ test('execute rescans from disk and rejects any stale plan with zero side effect
     assert.equal(existsSync(historyPath(w)), false)
   }
 })
+
+function fakeOpener({ mode = 'spawn', error = new Error('opener failed') } = {}) {
+  const calls = []
+  const spawn = (command, args, options) => {
+    const child = new EventEmitter()
+    const record = { command, args, options, child, unrefs: 0 }
+    child.unref = () => { record.unrefs++ }
+    calls.push(record)
+    if (mode === 'throw') throw error
+    queueMicrotask(() => { if (mode === 'error') child.emit('error', error); else child.emit('spawn') })
+    return child
+  }
+  spawn.calls = calls
+  return spawn
+}
+
+test('reveal opens a scanned file in the OS file manager using the stored path and never modifies it', async () => {
+  const w = await makeWorld(); const cwd = join(w.root, 'ws-reveal'); await mkdir(cwd, { recursive: true })
+  const file = await createdFile(w, 'o1', cwd, 'report.txt', 'hello reveal')
+  await projection(w, 'o1', { title: 'Reveal One', cwd })
+  const opener = fakeOpener(); const c = w.center({ options: { platform: 'win32', spawnImpl: opener } })
+  const scan = await c.scan(); const row = rowOf(scan, 'o1', 'report.txt')
+  assert.equal(row.path, file)
+  // Windows paths are case-insensitive; the service must still pass the stored spelling to Explorer.
+  const out = await c.reveal({ path: process.platform === 'win32' ? row.path.toUpperCase() : row.path })
+  assert.deepEqual(out, { ok: true, path: file, folder: cwd, selected: true })
+  assert.equal(opener.calls.length, 1)
+  assert.equal(opener.calls[0].command, 'explorer.exe')
+  assert.deepEqual(opener.calls[0].args, ['/select,', file])
+  assert.deepEqual(opener.calls[0].options, { detached: true, stdio: 'ignore', windowsHide: false })
+  assert.equal(opener.calls[0].unrefs, 1)
+  assert.equal(await readFile(file, 'utf8'), 'hello reveal')
+})
+
+test('reveal rejects invalid or unlisted paths before launching anything and expires with the scan', async () => {
+  const w = await makeWorld(); const cwd = join(w.root, 'ws-reveal'); await mkdir(cwd, { recursive: true })
+  const file = await createdFile(w, 'o1', cwd, 'report.txt', 'hello reveal')
+  const opener = fakeOpener(); const c = w.center({ options: { platform: 'win32', spawnImpl: opener, scanTtlMs: 1000 } })
+  for (const body of [null, [], {}, { path: '' }, { path: 42 }, { path: 'relative.txt' }, { path: join(w.root, 'bad\0name') }, { path: join(w.root, 'x'.repeat(4097)) }]) {
+    await rejects(c.reveal(body), 400, 'DSM_CLEANUP_INVALID')
+  }
+  await c.scan()
+  const unlisted = await put(join(w.root, 'exists-but-not-listed.txt'), 'not in the scan')
+  await rejects(c.reveal({ path: unlisted }), 409, 'DSM_CLEANUP_REVEAL_UNKNOWN')
+  await rejects(c.reveal({ path: join(cwd, 'never-seen.txt') }), 409, 'DSM_CLEANUP_REVEAL_UNKNOWN')
+  assert.equal(opener.calls.length, 0)
+  w.clock += 1001
+  await rejects(c.reveal({ path: file }), 409, 'DSM_CLEANUP_REVEAL_UNKNOWN')
+  assert.equal(opener.calls.length, 0, 'an expired scan can never launch an opener')
+})
+
+test('reveal falls back to the containing folder when the file vanished and reports missing folders per platform', async () => {
+  const w = await makeWorld(); const cwd = join(w.root, 'ws-reveal'); await mkdir(cwd, { recursive: true })
+  const file = await createdFile(w, 'o1', cwd, 'report.txt', 'hello reveal')
+  const winOpener = fakeOpener(); const win = w.center({ options: { platform: 'win32', spawnImpl: winOpener } })
+  await win.scan()
+  await rm(file)
+  assert.deepEqual(await win.reveal({ path: file }), { ok: true, path: file, folder: cwd, selected: false })
+  assert.equal(winOpener.calls[0].command, 'explorer.exe')
+  assert.deepEqual(winOpener.calls[0].args, [cwd])
+  await rm(cwd, { recursive: true, force: true })
+  await rejects(win.reveal({ path: file }), 409, 'DSM_CLEANUP_REVEAL_FOLDER_MISSING')
+  assert.equal(winOpener.calls.length, 1)
+
+  const mac = await makeWorld(); const macCwd = join(mac.root, 'ws-reveal'); await mkdir(macCwd, { recursive: true })
+  const macFile = await createdFile(mac, 'o2', macCwd, 'report.txt', 'mac reveal')
+  const macOpener = fakeOpener(); const macCenter = mac.center({ options: { platform: 'darwin', spawnImpl: macOpener } })
+  await macCenter.scan()
+  assert.deepEqual(await macCenter.reveal({ path: macFile }), { ok: true, path: macFile, folder: macCwd, selected: true })
+  assert.equal(macOpener.calls[0].command, 'open')
+  assert.deepEqual(macOpener.calls[0].args, ['-R', macFile])
+
+  const linux = await makeWorld(); const linuxCwd = join(linux.root, 'ws-reveal'); await mkdir(linuxCwd, { recursive: true })
+  const linuxFile = await createdFile(linux, 'o3', linuxCwd, 'report.txt', 'linux reveal')
+  const linuxOpener = fakeOpener(); const linuxCenter = linux.center({ options: { platform: 'linux', spawnImpl: linuxOpener } })
+  await linuxCenter.scan()
+  assert.deepEqual(await linuxCenter.reveal({ path: linuxFile }), { ok: true, path: linuxFile, folder: linuxCwd, selected: false })
+  assert.equal(linuxOpener.calls[0].command, 'xdg-open')
+  assert.deepEqual(linuxOpener.calls[0].args, [linuxCwd])
+})
+
+test('reveal reports opener launch failures honestly without claiming the folder was opened', async () => {
+  for (const mode of ['throw', 'error']) {
+    const w = await makeWorld(); const cwd = join(w.root, 'ws-reveal'); await mkdir(cwd, { recursive: true })
+    const file = await createdFile(w, 'o1', cwd, 'report.txt', 'still here')
+    const opener = fakeOpener({ mode }); const c = w.center({ options: { platform: 'win32', spawnImpl: opener } })
+    await c.scan()
+    await assert.rejects(c.reveal({ path: file }), (e) => {
+      assert.equal(e.status, 500); assert.equal(e.code, 'DSM_CLEANUP_REVEAL_FAILED')
+      assert.match(e.message, /未能打开系统文件管理器/)
+      return true
+    })
+    assert.equal(opener.calls.length, 1); assert.equal(opener.calls[0].unrefs, 0)
+    assert.equal(await readFile(file, 'utf8'), 'still here')
+  }
+})
+
+test('reveal accepts a path recorded in durable cleanup history after the file was removed, but not once history is gone', async () => {
+  const w = await makeWorld(); const cwd = join(w.root, 'ws-reveal'); await mkdir(cwd, { recursive: true })
+  const file = await createdFile(w, 'o1', cwd, 'report.txt', 'removed by cleanup')
+  await projection(w, 'o1', { title: 'Reveal History', cwd })
+  const c = w.center(); const scan = await c.scan(); const row = rowOf(scan, 'o1', 'report.txt')
+  const plan = await c.plan({ scanId: scan.scanId, cleanup: [{ sessionId: row.sessionId, path: row.path, sha256: row.sha256 }] })
+  const out = await c.execute({ planId: plan.planId })
+  assert.equal(out.result.items[0].status, 'removed'); assert.equal(existsSync(file), false)
+
+  const opener = fakeOpener(); const fresh = w.center({ options: { platform: 'win32', spawnImpl: opener } })
+  assert.deepEqual(await fresh.reveal({ path: file }), { ok: true, path: file, folder: cwd, selected: false })
+  assert.equal(opener.calls[0].command, 'explorer.exe'); assert.deepEqual(opener.calls[0].args, [cwd])
+  await rm(historyPath(w))
+  const empty = w.center({ options: { platform: 'win32', spawnImpl: opener } })
+  await rejects(empty.reveal({ path: file }), 409, 'DSM_CLEANUP_REVEAL_UNKNOWN')
+  assert.equal(opener.calls.length, 1)
+})
+
 
 test('orphan cleanup removes only selected files and explicitly requested ledgers, then records history', async () => {
   const w = await makeWorld()

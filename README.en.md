@@ -18,6 +18,8 @@ Open **Settings → Session Manager** to enter the new cleanup center:
 | **Orphan files** | Groups whose session log is gone but whose `rewind-snapshots` ledger remains. Search by filename, path, title or ID; filter by workspace/risk/type and sort. Only eligible regular files with evidence are selectable. |
 | **Cleanup history** | Reads durably stored host results: sessions, files, ledgers, freed bytes, skipped/failed reasons. Expand, refresh, and export as JSON. |
 
+File rows in Orphan files, the file picker for permanent deletion, plan review, execution results, and cleanup history all have an **Open containing folder** button. It reveals the file in the system file manager (Explorer selects it on Windows; if the file is already gone, only its existing parent folder is opened) so you can verify it before cleanup. This is read-only: it never ticks a checkbox, changes a plan, or deletes anything. Only paths present in a current scan or the durable cleanup history are accepted.
+
 ## Safety properties
 
 1. **No file is preselected.** With nothing selected, permanent deletion removes only the session log as before. There is no “always delete files too” switch. Retention expiry still never touches workspace files.

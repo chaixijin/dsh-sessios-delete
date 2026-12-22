@@ -2340,6 +2340,7 @@ export function apply(ctx) {
     cleanupRoute('/archived-sessions/cleanup/plan', async (body) => cleanupCenter.plan(body))
     cleanupRoute('/archived-sessions/cleanup/execute', async (body) => cleanupCenter.execute(body))
     cleanupRoute('/archived-sessions/cleanup/history', async () => cleanupCenter.history())
+    cleanupRoute('/archived-sessions/cleanup/reveal', async (body) => cleanupCenter.reveal(body))
 
     if (typeof ctx.on === 'function') disposers.push(ctx.on('session/event', (session, event) => {
       if (event && event.type === 'session/title' && event.data && typeof event.data.title === 'string') {

@@ -32,6 +32,9 @@ Request: `{planId, confirmReview?:boolean}`. If `requiresReview` and confirmRevi
 ## GET /archived-sessions/cleanup/history
 Returns `{ok:true, items:[...]}`, newest first, durable bounded local history (cap 100). Each item is the result object above. Corrupt/missing history returns empty items + `warning` if unreadable, doesn't break cleanup.
 
+## POST /archived-sessions/cleanup/reveal (v4.1.0)
+Request: `{path:string}`. Read-only helper that opens the containing folder in the system file manager. The request path is only an allowlist lookup key: it must be absolute, contain no NUL and be at most 4096 characters, and must match (Windows case-insensitively) a file path already stored in a non-expired in-memory scan or in durable cleanup history. The saved path from that record, never a command or arbitrary request path, is passed to the OS opener. Returns `{ok:true, path, folder, selected}`; `selected` is true when Windows Explorer or macOS Finder was asked to select an existing file. Invalid input → 400 `DSM_CLEANUP_INVALID`; not allowlisted/scan expired → 409 `DSM_CLEANUP_REVEAL_UNKNOWN`; parent folder missing → 409 `DSM_CLEANUP_REVEAL_FOLDER_MISSING`; launch/access failure → 500 `DSM_CLEANUP_REVEAL_FAILED`. The button never selects a row or changes any cleanup state.
+
 ## Legacy compatibility / safety hotfix
 - Keep `/trash/purge`, `/trash/purge-many`, `/trash/artifacts` response shapes and tests passing. Old purge routes may keep behavior, but `runArtifactCleanup` must re-lstat/re-hash each target immediately before unlink, not rely on an analysis done before the purge. Auto-retention cleanup never touches workspace files.
 - Do not change stable state dirs default env names; history can live under STATE_DIR (new file) with a test env override.

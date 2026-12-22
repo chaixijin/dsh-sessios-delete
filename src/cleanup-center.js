@@ -12,7 +12,8 @@
 //   after their group's selected file cleanup succeeded, and only for the
 //   exact directory strictly under the rewind root.
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { spawn as spawnProcess } from 'node:child_process'
+import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { analyzeTrashArtifacts, defaultRewindDir, loadRewindIndex, verifyCleanupTarget, MAX_CLEANUP_FILES } from './trash-artifacts.js'
@@ -213,6 +214,8 @@ export function createCleanupCenter(options = {}) {
   const purgeSession = options.purgeSession || (async () => { throw new Error('未配置会话彻底删除通道') })
   const removeLedgerDir = options.removeLedgerDir || (async (dir) => { await rm(dir, { recursive: true, force: false }) })
   const unlinkFile = options.unlinkFile || unlink
+  const platform = options.platform || process.platform
+  const spawnImpl = typeof options.spawnImpl === 'function' ? options.spawnImpl : spawnProcess
 
   const scans = new Map()
   const plans = new Map()
@@ -277,6 +280,73 @@ export function createCleanupCenter(options = {}) {
     const op = historyChain.then(run, run)
     historyChain = op.then(() => {}, () => {})
     return op
+  }
+
+  // ---- Open in file manager -------------------------------------------------
+  // The request names a row, never a command argument: only a path already
+  // present in a live scan or the durable history can be revealed, and the
+  // stored form of that path is passed to the OS opener.
+  function launchDetached(command, args) {
+    return new Promise((ok, fail) => {
+      let child
+      try { child = spawnImpl(command, args, { detached: true, stdio: 'ignore', windowsHide: false }) } catch (e) { fail(e); return }
+      let settled = false
+      child.once('error', (e) => { if (!settled) { settled = true; fail(e) } })
+      child.once('spawn', () => {
+        if (settled) return
+        settled = true
+        try { child.unref() } catch {}
+        ok()
+      })
+    })
+  }
+
+  async function reveal(body) {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw invalid('请求体必须是 JSON 对象')
+    if (typeof body.path !== 'string' || !body.path.trim() || body.path.length > 4096 || body.path.includes('\0') || !isAbsolute(body.path)) throw invalid('缺少有效的文件路径')
+    const wanted = pathKey(resolve(body.path))
+    prune()
+    let target = null
+    for (const entry of scans.values()) {
+      for (const group of entry.result.groups || []) {
+        for (const row of group.files || []) {
+          if (!target && row && typeof row.path === 'string' && pathKey(resolve(row.path)) === wanted) target = row.path
+        }
+      }
+    }
+    if (!target) {
+      const prior = await history()
+      for (const result of prior.items || []) {
+        for (const item of result && Array.isArray(result.items) ? result.items : []) {
+          if (!target && item && typeof item.path === 'string' && pathKey(resolve(item.path)) === wanted) target = item.path
+        }
+      }
+    }
+    if (!target) throw cleanupError('该文件不在当前扫描结果或清理记录中，请重新扫描后再试', 'DSM_CLEANUP_REVEAL_UNKNOWN', 409)
+    const folder = dirname(target)
+    let folderStat
+    try { folderStat = await stat(folder) } catch (e) {
+      if (e && (e.code === 'ENOENT' || e.code === 'ENOTDIR')) throw cleanupError('文件所在文件夹已不存在，无法打开', 'DSM_CLEANUP_REVEAL_FOLDER_MISSING', 409)
+      throw cleanupError('无法访问文件所在文件夹：' + errText(e), 'DSM_CLEANUP_REVEAL_FAILED', 500)
+    }
+    if (!folderStat.isDirectory()) throw cleanupError('文件所在文件夹已不存在，无法打开', 'DSM_CLEANUP_REVEAL_FOLDER_MISSING', 409)
+    let selectable = false
+    try { selectable = (await stat(target)).isFile() } catch {}
+    let selected = false
+    try {
+      if (platform === 'win32') {
+        await launchDetached('explorer.exe', selectable ? ['/select,', target] : [folder])
+        selected = selectable
+      } else if (platform === 'darwin') {
+        await launchDetached('open', selectable ? ['-R', target] : [folder])
+        selected = selectable
+      } else {
+        await launchDetached('xdg-open', [folder])
+      }
+    } catch (e) {
+      throw cleanupError('未能打开系统文件管理器：' + errText(e), 'DSM_CLEANUP_REVEAL_FAILED', 500)
+    }
+    return { ok: true, path: target, folder, selected }
   }
 
   // ---- Scan ---------------------------------------------------------------
@@ -763,7 +833,7 @@ export function createCleanupCenter(options = {}) {
     }
   }
 
-  return { scan, plan, execute, history, _internals: { scans, plans, get activeExecution() { return activeExecution } } }
+  return { scan, plan, execute, history, reveal, _internals: { scans, plans, get activeExecution() { return activeExecution } } }
 }
 
 // Exported for tests and reuse.

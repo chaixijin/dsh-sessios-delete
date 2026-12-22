@@ -2259,6 +2259,7 @@ function SessionPanel({ workspacesSvc }) {
               loaded={historyLoaded}
               warning={historyWarning}
               onReload={loadCleanupHistory}
+              api={cleanupApi}
             />
           )}
           {view === 'trash' && (
