@@ -41,11 +41,9 @@
       "versions": [
         {
           "version": "4.2.0",
-          "publishTimestamp": 1797908757,
+          "publishTimestamp": 1797910313,
           "source": {
-            "type": "git",
-            "url": "https://github.com/chaixijin/dsh-sessios-delete.git",
-            "commit": "46de4ae41e131bff672eb13a8d50c08d304dfaa3"
+            "type": "npm"
           },
           "engines": {
             "dsh": "^0.3.0-rc.4"
