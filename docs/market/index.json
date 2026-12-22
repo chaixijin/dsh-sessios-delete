@@ -1,0 +1,57 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Chaixijin DSH plugins",
+    "zh": "Chaixijin 的 DSH 插件"
+  },
+  "description": {
+    "en": "Community plugins for DeepSeek Harness by chaixijin.",
+    "zh": "chaixijin 为 DeepSeek Harness 制作的社区插件。"
+  },
+  "metadata": {
+    "categories": {
+      "sessions": {
+        "title": {
+          "en": "Sessions & cleanup",
+          "zh": "会话与清理"
+        }
+      }
+    }
+  },
+  "plugins": [
+    {
+      "name": "dsh-sessions-delete",
+      "title": {
+        "en": "Session cleanup center",
+        "zh": "会话清理中心"
+      },
+      "description": {
+        "en": "Adds a cleanup center under Settings → Session Manager. Review recycle-bin sessions, orphaned rewind-snapshot ledgers and candidate workspace files created during a session; open a file's folder to verify it, then permanently delete selected sessions or explicitly selected files. Scans and plans are read-only, files start unselected, changed files need extra confirmation, and every deletion is revalidated. Works locally with DSH session, ledger and workspace data; it makes no model calls and sends nothing to external services. Permanent deletion cannot be undone.",
+        "zh": "在设置 → 会话管理中新增会话清理中心。查看回收站会话、无主 rewind 账本和会话期间新建的候选文件；可打开所在文件夹核实，再彻底删除选中的会话或显式勾选的文件。扫描和计划只读，文件默认不勾选，有变化的文件需额外确认，每次删除都会重新校验。只在本机读取 DSH 会话、账本和工作区数据，不调用模型，也不向外部服务上传数据。彻底删除无法撤销。"
+      },
+      "icon": "icon.svg",
+      "author": "chaixijin",
+      "homepage": "https://github.com/chaixijin/dsh-sessios-delete#readme",
+      "repository": {
+        "url": "https://github.com/chaixijin/dsh-sessios-delete"
+      },
+      "metadata": {
+        "category": "sessions"
+      },
+      "versions": [
+        {
+          "version": "4.2.0",
+          "publishTimestamp": 1797908757,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/chaixijin/dsh-sessios-delete.git",
+            "commit": "46de4ae41e131bff672eb13a8d50c08d304dfaa3"
+          },
+          "engines": {
+            "dsh": "^0.3.0-rc.4"
+          }
+        }
+      ]
+    }
+  ]
+}
