@@ -219,11 +219,12 @@ test('a restarted index reuses the same directory', async () => {
   assert.deepEqual(store.assignments['s-1'], [a.id])
 })
 
-test('atomic write: 0o600 mode, no temp leftovers, corrupt file self-heals', async () => {
+test('atomic write: POSIX mode, no temp leftovers, corrupt file self-heals', async () => {
   const { index, dir, file } = await tempIndex()
   await index.create('A')
   assert.deepEqual(await readdir(dir), ['tags.json'])
-  assert.equal((await stat(file)).mode & 0o777, 0o600)
+  // Windows does not expose POSIX 0600 through stat.mode; Linux CI covers the permission check.
+  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600)
   await writeFile(file, '{ this is not json', 'utf8')
   assert.deepEqual((await index.read()).tags, [])
   await index.create('B')

@@ -6,6 +6,8 @@ A cleanup center for DeepSeek Harness (DSH): recycle-bin sessions, orphaned rewi
 
 > An MIT-licensed fork of [TOBYCAI/dsh-sessions-manager](https://github.com/TOBYCAI/dsh-sessions-manager) v3.9.8; not an upstream release. The repository keeps the historical spelling `chaixijin/dsh-sessios-delete`; the npm package name and plugin id are `dsh-sessions-delete`.
 
+![Session cleanup center illustration: review candidate files and open their folder](./docs/preview.svg)
+
 ## What v4 provides
 
 Open **Settings → Session Manager** to enter the new cleanup center:
@@ -54,21 +56,24 @@ Only individual files recorded by a ledger are evaluated. The plugin does not in
 
 ## Install
 
-This repository contains source and a local plugin package; it is **not published to npm**. Do not enable it together with the original `dsh-sessions-manager` or the earlier 3.10 fork under the misspelled package name: they expose the same routes and share the recycle-bin index. Uninstalling an old plugin does not delete sessions or recycle-bin contents.
+Requires DeepSeek Harness `^0.3.0-rc.4`; tested on DSH `0.3.0-rc.4`. npm package: [dsh-sessions-delete](https://www.npmjs.com/package/dsh-sessions-delete).
+
+Do not enable it together with the original `dsh-sessions-manager` or the earlier local 3.10 fork under the misspelled package name: they expose the same routes and share the recycle-bin index. Uninstalling an old plugin does not delete sessions or recycle-bin contents.
 
 ```sh
-npm install
-npm run build
-
-# Remove the old plugin(s) you actually installed; this only uninstalls, it does not delete sessions
+# Remove the old plugin(s) you actually installed; this does not delete sessions
 dsh plugin --profile desktop remove dsh-sessions-manager
-dsh plugin --profile desktop remove dsh-sessios-delete  # if the earlier 3.10 fork was installed
+dsh plugin --profile desktop remove dsh-sessios-delete  # if the earlier local 3.10 fork was installed
 
-# Install this checkout as a local plugin; use its actual absolute path
-dsh plugin --profile desktop add link:/absolute/path/to/dsh-sessios-delete
+# Install the npm release; pin it as dsh-sessions-delete@4.2.0 if needed
+dsh plugin --profile desktop add dsh-sessions-delete
 ```
 
-You can also add the local directory from DSH’s **Plugins** page. Restart DSH, then open **Settings → Session Manager**. For the web build, replace `desktop` with your profile.
+Restart DSH, then open **Settings → Session Manager**. For the web build, replace `desktop` with your profile. If an update still hits an old Host route error (for example 405 from Open containing folder), restart DSH and scan again.
+
+### Local development install
+
+To work on the source, run `npm install && npm run build` in this repository, then install with `dsh plugin --profile desktop add link:/absolute/path/to/dsh-sessios-delete`. Do not install the npm release at the same time: both use the same plugin id.
 
 ### Compatibility and data locations
 
@@ -88,7 +93,8 @@ npm test        # node --test tests/*.test.js
 - `src/client/cleanup-center.jsx` and `cleanup-center-logic.js`: the five-workspace shell and pure logic. The existing `src/client/index.jsx` preserves session tools and wires the plan flow.
 - API and UI design: [`docs/v4-api-contract.md`](./docs/v4-api-contract.md) and [`docs/v4-cleanup-center-design.md`](./docs/v4-cleanup-center-design.md).
 - Tests cover unchanged/changed/protected/missing evidence, shared references and junction escape, all-or-nothing 409 preflight, plan expiry/single use/concurrency, rejection of incomplete scans, per-file revalidation, files only after successful session purge, partial results and ledger retention, corrupt history and history write failure, legacy payload compatibility, plus UI selection limits, no preselection, review confirmation and JSON export.
-- Known upstream baseline: three older index tests fail on Windows because they assert chmod-style mode bits (`move-notices`, `saved-filters`, `tag-index`). Their assertions are unchanged; CI runs the full suite on Linux.
+- Three older index tests (`move-notices`, `saved-filters`, `tag-index`) used to fail on Windows because `stat.mode` does not reflect POSIX `0600` there. Windows now skips those permission assertions; Linux CI still checks 0600.
+- `locale/en.json`, `locale/zh.json`, `icon.svg` and `docs/DETAIL*.md` provide the localized title/description, icon and detail image metadata for DSH's plugin page. `package.json` declares the supported DSH version through `engines.dsh`.
 
 ## License and attribution
 

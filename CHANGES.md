@@ -1,5 +1,13 @@
 # 更新日志
 
+## 4.2.0 — npm 发布版与插件详情
+
+- 首次以 `dsh-sessions-delete@4.2.0` 发布到 npm；安装方式改为 `dsh plugin --profile desktop add dsh-sessions-delete`，通过 `engines.dsh` 声明需要 DSH `^0.3.0-rc.4`。README 改成 npm 消费者指引，本地源码安装另列。
+- 添加中英本地化标题和描述（`locale/en.json`、`locale/zh.json`）、原创 36×36 透明图标 `icon.svg`、以及 640×300 文字无关的功能详情图 `docs/preview.svg`；DSH 插件详情通过 `meta.detail` 显示对应文档。
+- `package.json` 补充 `exports` 的 `./icon` 与 `./locale/*.json`，把图标、本地化、详情文档收入发布包，并补全 author、homepage、bugs 和 publishConfig。
+- 修复 CI 中 host bundle id 仍断言旧名 `dsh-sessios-delete` 的检查，改为 `dsh-sessions-delete`。
+- 三个旧索引测试在 Windows 上不再断言 `stat.mode` 等于 POSIX `0600`；Linux CI 继续检查。生产写入路径仍使用 `mode: 0o600`。
+
 ## 4.1.1 — 导航移到顶部
 
 - 清理中心的总览、会话、回收站、无主文件、清理记录改为内容区上方的横向导航，不再占用左侧列，把宽度还给工作区。窗口变窄时可横向滚动，当前页高亮、键盘操作和回收站角标保留。

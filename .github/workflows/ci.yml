@@ -26,4 +26,4 @@ jobs:
       - name: Verify committed bundles match source
         run: git diff --exit-code -- lib
       - name: Verify host bundle loads under the fork id
-        run: node -e "import('./lib/index.js').then(m => { if (m.name !== 'dsh-sessios-delete') process.exit(1); }).catch(e => { console.error(e); process.exit(1); })"
+        run: node -e "import('./lib/index.js').then(m => { if (m.name !== 'dsh-sessions-delete') process.exit(1); }).catch(e => { console.error(e); process.exit(1); })"

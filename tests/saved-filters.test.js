@@ -111,11 +111,12 @@ test('a restarted store reuses the same directory', async () => {
   assert.deepEqual((await reopened.list()).map((i) => i.id), [a.id])
 })
 
-test('atomic write: 0o600, no temp leftovers, corrupt file self-heals', async () => {
+test('atomic write: POSIX mode, no temp leftovers, corrupt file self-heals', async () => {
   const { store, dir, file } = await tempStore()
   await store.save('A', payload)
   assert.deepEqual(await readdir(dir), ['saved-filters.json'])
-  assert.equal((await stat(file)).mode & 0o777, 0o600)
+  // Windows does not expose POSIX 0600 through stat.mode; Linux CI covers the permission check.
+  if (process.platform !== 'win32') assert.equal((await stat(file)).mode & 0o777, 0o600)
   await writeFile(file, 'not json at all', 'utf8')
   assert.deepEqual(await store.list(), [])
   await store.save('B', payload)

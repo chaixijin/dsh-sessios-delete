@@ -6,6 +6,8 @@ DeepSeek Harness（DSH）的会话清理插件：把回收站、无主账本和�
 
 > 基于 [TOBYCAI/dsh-sessions-manager](https://github.com/TOBYCAI/dsh-sessions-manager) v3.9.8 的 MIT 分支，不是上游官方发行版。仓库地址保留拼写 `chaixijin/dsh-sessios-delete`；npm 包名与插件 id 为 `dsh-sessions-delete`。
 
+![会话清理中心功能示意图：核实候选文件并打开所在文件夹](./docs/preview.svg)
+
 ## 它能做什么
 
 打开 **设置 → 会话管理**，会看到全新的「会话清理中心」，而不是原来的单页列表：
@@ -54,21 +56,24 @@ DeepSeek Harness（DSH）的会话清理插件：把回收站、无主账本和�
 
 ## 安装
 
-本仓库是源码与本地插件包，**未发布到 npm**。不要同时启用它和原来的 `dsh-sessions-manager` 或以前误拼包名的本分支（路由相同、共用同一份回收站索引）。卸载旧插件不会删除会话或回收站。
+需要 DeepSeek Harness `^0.3.0-rc.4`，已在 DSH `0.3.0-rc.4` 上测试。npm 包：[dsh-sessions-delete](https://www.npmjs.com/package/dsh-sessions-delete)。
+
+不要同时启用原 `dsh-sessions-manager` 或此前误拼包名的 3.10 本地分支：路由相同，并共用同一份回收站索引。卸载旧插件不会删除会话或回收站。
 
 ```sh
-npm install
-npm run build
-
-# 先移除旧插件（按你实际装过的包名操作；只是卸载，不删会话）
+# 按实际装过的旧包卸载；只是卸载，不删会话
 dsh plugin --profile desktop remove dsh-sessions-manager
-dsh plugin --profile desktop remove dsh-sessios-delete  # 若装过旧的 3.10 fork
+dsh plugin --profile desktop remove dsh-sessios-delete  # 若装过 3.10 本地分支
 
-# 从本地目录安装；路径换成你的实际绝对路径
-dsh plugin --profile desktop add link:/absolute/path/to/dsh-sessios-delete
+# 安装 npm 发布版；需要固定版本时写 dsh-sessions-delete@4.2.0
+dsh plugin --profile desktop add dsh-sessions-delete
 ```
 
-也可以在 DSH 的 **插件** 页添加本地插件目录。安装后重启 DSH，进入 **设置 → 会话管理**。Web 版把 `desktop` 换成实际 profile。
+安装后重启 DSH，进入 **设置 → 会话管理**。Web 版把 `desktop` 换成实际 profile。如果更新后仍遇到旧 Host 的路由错误（例如打开文件夹返回 405），重启 DSH 并重新扫描。
+
+### 本地开发安装
+
+准备改源码时，在仓库执行 `npm install && npm run build`，再用 `dsh plugin --profile desktop add link:/absolute/path/to/dsh-sessios-delete` 安装。不要再同时安装同名的 npm 版，两者是同一个插件 id。
 
 ### 兼容与数据位置
 
@@ -88,7 +93,8 @@ npm test        # node --test tests/*.test.js
 - `src/client/cleanup-center.jsx` / `cleanup-center-logic.js`：五工作区外壳和纯逻辑；原 `src/client/index.jsx` 保留会话能力并接入计划流程。
 - 接口与页面约定见 [`docs/v4-api-contract.md`](./docs/v4-api-contract.md)、[`docs/v4-cleanup-center-design.md`](./docs/v4-cleanup-center-design.md)。
 - 测试覆盖：证据分类（未改动 / 有变化 / 受保护 / 缺失）、共享引用与 junction 逃逸、整批预检 409、计划过期 / 单次使用 / 并发、incomplete 扫描拒绝、逐文件复核、会话删除成功后才删文件、部分成功与账本保留、历史损坏与写入失败、旧有效载荷兼容，以及 UI 选择上限、默认不选、review 确认和历史导出。
-- 已知上游基线：Windows 上 3 个旧索引测试因 chmod 权限模拟断言失败（`move-notices`、`saved-filters`、`tag-index`）；未改它们的断言。CI 在 Linux 跑全量。
+- 三个旧索引测试（`move-notices`、`saved-filters`、`tag-index`）原先在 Windows 上会因 `stat.mode` 不反映 POSIX `0600` 而失败；现在 Windows 跳过这几处权限断言，Linux CI 仍检查 0600。
+- `locale/en.json`、`locale/zh.json`、`icon.svg` 和 `docs/DETAIL*.md` 是 DSH 插件页的中英标题、描述、图标与详情图元数据；`package.json` 的 `engines.dsh` 声明支持的 DSH 版本。
 
 ## 许可与归属
 

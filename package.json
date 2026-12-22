@@ -1,12 +1,14 @@
 {
   "name": "dsh-sessions-delete",
-  "description": "DeepSeek Harness 会话清理中心：回收站会话、无主 rewind 账本与可显式勾选清理的会话新建文件，附扫描、计划、复核、历史记录；保留会话管理、跨工作区移动、子代理血缘与磁盘统计。",
-  "version": "4.1.1",
+  "description": "DeepSeek Harness 会话清理中心：回收站会话、无主 rewind 账本与可显式勾选清理的会话新建文件，附扫描、计划、复核、历史记录和打开所在文件夹；保留会话管理、跨工作区移动、子代理血缘与磁盘统计。",
+  "version": "4.2.0",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./icon": "./icon.svg",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
@@ -18,7 +20,9 @@
     "LICENSE",
     "CHANGES.md",
     "docs",
-    "assets"
+    "assets",
+    "locale",
+    "icon.svg"
   ],
   "keywords": [
     "deepseek-harness",
@@ -31,6 +35,14 @@
     "recycle-bin"
   ],
   "license": "MIT",
+  "author": "chaixijin",
+  "homepage": "https://github.com/chaixijin/dsh-sessios-delete#readme",
+  "bugs": {
+    "url": "https://github.com/chaixijin/dsh-sessios-delete/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/chaixijin/dsh-sessios-delete.git"
@@ -70,6 +82,9 @@
     "@deepseek-ai/dsh-storage-domain": ">=0.2.0-0",
     "@deepseek-ai/dsh-workspace": ">=0.2.0-0",
     "react": "^18.2.0 || ^19.3.1"
+  },
+  "engines": {
+    "dsh": "^0.3.0-rc.4"
   },
   "allowScripts": {
     "esbuild@0.25.0": true

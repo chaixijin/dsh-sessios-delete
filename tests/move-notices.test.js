@@ -39,7 +39,8 @@ test('store: append/list/ack 幂等，坏数据宽容，TTL 过期不投递', as
     assert.deepEqual(await store.list(), [])
     // 落盘 0600。
     const st = await readFile(join(dir, 'move-notices.json')) && await (await import('node:fs/promises')).stat(join(dir, 'move-notices.json'))
-    assert.equal(st.mode & 0o777, 0o600)
+    // Windows reports 0666 for writable files; POSIX mode bits are checked on other platforms.
+    if (process.platform !== 'win32') assert.equal(st.mode & 0o777, 0o600)
   } finally { await rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 }) }
 })
 

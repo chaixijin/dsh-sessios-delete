@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Session cleanup center",
+    "description": "Adds a cleanup center under Settings → Session Manager. Review recycle-bin sessions, orphaned rewind-snapshot ledgers and candidate workspace files created during a session; open a file's folder to verify it, then permanently delete selected sessions or explicitly selected files. Scans and plans are read-only, files start unselected, changed files need extra confirmation, and every deletion is revalidated. Works locally with DSH session, ledger and workspace data; it makes no model calls and sends nothing to external services. Permanent deletion cannot be undone.",
+    "detail": "docs/DETAIL.md"
+  }
+}
