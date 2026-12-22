@@ -83,7 +83,7 @@ function loadBundle() {
 test('the built client bundle registers itself with the module loader', () => {
   const { loaded } = loadBundle()
   assert.equal(loaded.length, 1, 'factory 必须且只能注册一次')
-  assert.equal(loaded[0].id, 'dsh-sessios-delete')
+  assert.equal(loaded[0].id, 'dsh-sessions-delete')
   assert.equal(typeof loaded[0].factory, 'function')
 })
 

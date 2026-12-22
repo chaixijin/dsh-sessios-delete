@@ -12,6 +12,8 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { aliveSessionCount, applyTagFilter, canDropOnWorkspace, cascadeNoun, collapsedVisibleTotal, countRenderedVisible, deriveKidsByParent, deriveKidsKindByParent, dragAutoScrollStep, effectiveTitleOf, filterShapeFromSaved, filterSnapshotOf, foldBranches, foldOrphanSubagents, foldSubagents, isBoundChildInfo, kidsBadgeA11y, kidsKindOf, matchWorkspaceFilter, MENU_ICON_KEYS, noticeToastPlan, openSubagentToast, overflowPlan, overlayStarred, PANEL_RENDER_STEP, pathTail, rangeSelectIds, STAR_PATH, remainingRows, sessionForNodes, shortId, shouldHideEmptyGroup, sidebarWatchNeedsRebind, STAR_ICON_KEYS, starMenuIconKey, starMenuLabel, starredOf, subRowLabel, subRowStaggerMs, subTreeHasColdTitle, subTreeWarming, tagDeleteConfirm, titleBackfillDecision, toastDurationFor, unreadMenuIconKey, visibleSlice, workspaceForNodes, WS_GONE, WS_UNGROUPED } from './logic.js'
+import { CleanupHeader, CleanupNav, OverviewView, OrphanWorkspace, TrashWorkspace, HistoryView, CleanupPlanDialog, CLEANUP_CSS } from './cleanup-center.jsx'
+import { createCleanupApi, normalizeScan, normalizeHistoryResponse, resultSummaryText, resultHasTrouble } from './cleanup-center-logic.js'
 
 export const inject = ['slots']
 
@@ -624,10 +626,13 @@ function SessionPanel({ workspacesSvc }) {
   const initialPrefs = useRef(loadPanelPrefs()).current
   // 注意：'storage' 已从可持久化取值中移除（它不再是视图），旧版残留的
   // filter='storage' 会自动回落到 'all'，避免落到一个已不存在的界面。
-  const [filter, setFilter] = useState(() => ['all', 'active', 'archived', 'starred', 'empty', 'trash'].includes(initialPrefs.filter) ? initialPrefs.filter : 'all')
+  // v4：回收站是独立工作区，不再是会话列表里的一个筛选值。旧偏好里的
+  // filter='trash' 只用来决定首次打开的工作区，列表筛选回落为 'all'。
+  const initTrashView = initialPrefs.filter === 'trash'
+  const [filter, setFilter] = useState(() => ['all', 'active', 'archived', 'starred', 'empty'].includes(initialPrefs.filter) ? initialPrefs.filter : 'all')
   // 低频分类折叠区：挂载时若选中的就是低频分类（偏好恢复/上次停留）则展开，
   // 保证激活 tab 始终可见；平时由箭头 hover/点按控制。
-  const [moreOpen, setMoreOpen] = useState(() => ['starred', 'empty', 'trash'].includes(initialPrefs.filter))
+  const [moreOpen, setMoreOpen] = useState(() => ['starred', 'empty'].includes(initialPrefs.filter))
   const [query, setQuery] = useState('')
   const [workspaceFilter, setWorkspaceFilter] = useState(() => initialPrefs.workspaceFilter || 'all')
   const [sortBy, setSortBy] = useState(() => ['newest', 'oldest', 'title'].includes(initialPrefs.sortBy) ? initialPrefs.sortBy : 'newest')
@@ -673,6 +678,23 @@ function SessionPanel({ workspacesSvc }) {
   const [purgePreviewError, setPurgePreviewError] = useState(null)
   const [purgePicked, setPurgePicked] = useState({})
   const [purgePreviewNonce, setPurgePreviewNonce] = useState(0)
+  // ---- v4 清理中心：视图、扫描/历史加载与永久删除流程（计划 → 确认 → 执行） ----
+  // scan / history 只在挂载时与显式操作后加载；不轮询。存储统计仍然只在
+  // 会话工作台的「存储占用」展开时按需读取，不在这里预取。
+  const [view, setView] = useState(initTrashView ? 'trash' : 'overview')
+  const [cleanupScan, setCleanupScan] = useState(null)
+  const [cleanupBusy, setCleanupBusy] = useState(false)
+  const [cleanupError, setCleanupError] = useState(null)
+  const [cleanupLoaded, setCleanupLoaded] = useState(false)
+  const [cleanupHistory, setCleanupHistory] = useState([])
+  const [historyBusy, setHistoryBusy] = useState(false)
+  const [historyError, setHistoryError] = useState(null)
+  const [historyLoaded, setHistoryLoaded] = useState(false)
+  const [historyWarning, setHistoryWarning] = useState(null)
+  const [purgeFlow, setPurgeFlow] = useState(null)
+  const cleanupApi = useMemo(() => createCleanupApi(), [])
+  const cleanupSeqRef = useRef(0)
+  const historySeqRef = useRef(0)
   const [details, setDetails] = useState({})
   const detailsAt = useRef({})
   const [openDetails, setOpenDetails] = useState(null)
@@ -778,7 +800,7 @@ function SessionPanel({ workspacesSvc }) {
     } else {
       place()
     }
-  }, [activeToolIdx, storage, tagDefs.length, aa.settings.inactiveDays, tagsReady])
+  }, [activeToolIdx, storage, tagDefs.length, aa.settings.inactiveDays, tagsReady, view])
   useEffect(() => {
     const seg = segRef.current
     if (!seg || activeToolIdx < 0 || typeof ResizeObserver !== 'function') return
@@ -794,7 +816,7 @@ function SessionPanel({ workspacesSvc }) {
     })
     ro.observe(seg)
     return () => ro.disconnect()
-  }, [activeToolIdx])
+  }, [activeToolIdx, view])
   const [tagBusy, setTagBusy] = useState(null)        // 单会话写锁（sessionId）
   const [mgrBusy, setMgrBusy] = useState(false)       // 管理 sheet 写锁（全局一把）
   const [cardTagName, setCardTagName] = useState('')  // 卡内 sheet「新建标签并贴上」输入
@@ -1065,10 +1087,13 @@ function SessionPanel({ workspacesSvc }) {
     const tagUnavailable = !!shape.tag && (!tagsReady || !tagMap.has(shape.tag))
     const degraded = shape.degraded.slice()
     if (tagUnavailable) degraded.push('tag')
-    setFilter(shape.view)
+    // 旧版已存筛选可能落盘了 view='trash'：回收站现在是独立工作区，这里切到回收站、会话筛选回落全部。
+    const wantsTrash = shape.view === 'trash'
+    if (wantsTrash) setView('trash')
+    setFilter(wantsTrash ? 'all' : shape.view)
     clearSel()
     setConfirmBatch(false)
-    if (shape.view === 'starred' || shape.view === 'empty' || shape.view === 'trash') setMoreOpen(true)
+    if (shape.view === 'starred' || shape.view === 'empty') setMoreOpen(true)
     setWorkspaceFilter(shape.workspace)
     setSortBy(shape.sort)
     setTagFilter(tagUnavailable ? '' : shape.tag)
@@ -1184,7 +1209,7 @@ function SessionPanel({ workspacesSvc }) {
         setCapabilities(caps || null)
         // 构建指纹打到控制台：面板行为与源码不一致时，第一件事就是核对这行——
         // host 端只在宿主启动时加载一次，不重启宿主看到的永远是旧代码。
-        if (caps && caps.buildStamp) console.info('[dsh-sessios-delete] host build:', caps.buildStamp)
+        if (caps && caps.buildStamp) console.info('[dsh-sessions-delete] host build:', caps.buildStamp)
         setSelected({})
         setDelTarget(null)
         setConfirmBatch(false)
@@ -1203,9 +1228,95 @@ function SessionPanel({ workspacesSvc }) {
       .catch((e) => setError(String((e && e.message) || e)))
   }
 
+  // ---- v4 清理中心数据加载 -------------------------------------------------
+  // 每次加载带序号：过期的响应（用户又点了重新扫描 / 面板已卸载）直接丢弃，
+  // 不让旧响应覆盖新结果，也不在卸载后 setState。扫描失败时保留上一次
+  // 成功的结果（如果有），由页面同时展示旧结果和错误条。
+  const runCleanupScan = useCallback((refreshFlag) => {
+    const seq = ++cleanupSeqRef.current
+    setCleanupBusy(true)
+    setCleanupError(null)
+    cleanupApi.scan(refreshFlag === true).then((raw) => {
+      if (seq !== cleanupSeqRef.current) return
+      const scan = normalizeScan(raw)
+      if (!scan) { const err = new Error('扫描结果无法解析'); err.code = 'BAD_RESPONSE'; throw err }
+      setCleanupScan(scan)
+      setCleanupLoaded(true)
+    }).catch((e) => {
+      if (seq !== cleanupSeqRef.current) return
+      setCleanupError(e)
+      setCleanupLoaded(true)
+    }).finally(() => {
+      if (seq === cleanupSeqRef.current) setCleanupBusy(false)
+    })
+  }, [cleanupApi])
+
+  const loadCleanupHistory = useCallback(() => {
+    const seq = ++historySeqRef.current
+    setHistoryBusy(true)
+    setHistoryError(null)
+    cleanupApi.history().then((raw) => {
+      if (seq !== historySeqRef.current) return
+      const res = normalizeHistoryResponse(raw)
+      if (res.invalid || res.ok === false) { const err = new Error('清理记录响应无法解析'); err.code = 'BAD_RESPONSE'; throw err }
+      setCleanupHistory(Array.isArray(res.items) ? res.items : [])
+      setHistoryWarning(res.warning || null)
+      setHistoryLoaded(true)
+    }).catch((e) => {
+      if (seq !== historySeqRef.current) return
+      setHistoryError(e)
+      setHistoryLoaded(true)
+    }).finally(() => {
+      if (seq === historySeqRef.current) setHistoryBusy(false)
+    })
+  }, [cleanupApi])
+
+  const rescanAll = () => {
+    // 扫描过期 / 需要重扫时，旧列表也不可信：顺手刷新会话与回收站（含侧栏标记），
+    // 再取最新清理扫描和记录；只重新扫描清理清单会留下旧会话行。
+    refresh()
+    dsmLoadTrashIds()
+    runCleanupScan(true)
+    loadCleanupHistory()
+  }
+
+  // 计划执行结束（或结果不确定）后的统一收尾：只信服务端返回的结果；提示
+  // 如实反映完成/部分/失败。无论结果如何都重新拉会话、回收站、扫描与历史，
+  // 不在前端伪造清理记录。结果不确定时（网络中断/5xx）提示用户去历史核实。
+  const handleCleanupDone = (result, info) => {
+    if (result === null || result === undefined) {
+      showToast('执行结果未知：请求可能已到达服务端。已刷新数据，请查看清理记录确认本次是否执行。', 'err')
+    } else {
+      const trouble = resultHasTrouble(result)
+      showToast(resultSummaryText(result), trouble ? 'err' : 'ok')
+      const purgedIds = (result.sessions || []).filter((s) => s && s.status === 'purged').map((s) => s.sessionId).filter(Boolean)
+      if (purgedIds.length) dsmMarkPurged(purgedIds)
+    }
+    dsmLoadTrashIds()
+    refresh()
+    runCleanupScan(true)
+    loadCleanupHistory()
+  }
+
+  const openPurgeFlow = (target) => {
+    if (trashBusy !== null || !target) return
+    const ids = target === '__all' ? trash.map((t) => t.sessionId) : [target]
+    if (!ids.length) return
+    const titles = {}
+    trash.forEach((t) => { titles[String(t.sessionId)] = t.title || '' })
+    setPurgeFlow({ sessionIds: ids.map(String), titles })
+  }
+
   useEffect(() => {
     refresh()
-    return () => { if (timer.current) clearTimeout(timer.current) }
+    runCleanupScan(false)
+    loadCleanupHistory()
+    return () => {
+      if (timer.current) clearTimeout(timer.current)
+      // 卸载后让所有在途响应失效，不再落到 setState。
+      cleanupSeqRef.current += 1
+      historySeqRef.current += 1
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -2097,21 +2208,78 @@ function SessionPanel({ workspacesSvc }) {
   }
 
   return (
-    <div className="archv" role="region" aria-label="会话管理">
-      <style>{CSS}</style>
-      <div className="archv-head">
-        <h2 className="archv-title">会话管理</h2>
-        {capabilities && capabilities.buildStamp
-          ? <span
-              className="archv-stamp"
-              role="button"
-              aria-label="复制完整版本号"
-              title={capabilities.buildStamp + (capabilities.projectionReadFace && capabilities.projectionReadFace !== 'none' ? ` · 投影 ${capabilities.projectionReadFace}` : '')}
-              onClick={copyBuildStamp}
-            >v{String(capabilities.buildStamp).split('+')[0]}</span>
-          : null}
-        {sessions !== null && <span className="archv-count" title={groupByLineage ? '子代理与旁支会话折叠在父会话下，不计入此数' : undefined} aria-label={`${totalTopCount} 个会话`}>{totalTopCount}</span>}
-        {sessions !== null && (
+    <div className="archv cwc" role="region" aria-label="会话清理中心">
+      <style>{CSS}{CLEANUP_CSS}</style>
+      <CleanupHeader
+        scan={cleanupScan}
+        busy={cleanupBusy}
+        error={cleanupError}
+        version={capabilities && capabilities.buildStamp ? String(capabilities.buildStamp).split('+')[0] : ''}
+        onCopyStamp={copyBuildStamp}
+        onRescan={rescanAll}
+      />
+      <div className="cwc-body">
+        <CleanupNav view={view} onChange={setView} trashCount={trash.length} />
+        <div className="cwc-main">
+          {view === 'overview' && (
+            <OverviewView
+              scan={cleanupScan}
+              busy={cleanupBusy}
+              error={cleanupError}
+              onRescan={rescanAll}
+              history={cleanupHistory}
+              historyBusy={historyBusy}
+              historyError={historyError}
+              historyWarning={historyWarning}
+              historyLoaded={historyLoaded}
+              onReloadHistory={loadCleanupHistory}
+              onOpenHistory={() => setView('history')}
+              onOpenOrphans={() => setView('orphans')}
+              onOpenTrash={() => setView('trash')}
+              onOpenSessions={() => setView('sessions')}
+              trashCount={trash.length}
+            />
+          )}
+          {view === 'orphans' && (
+            <OrphanWorkspace
+              scan={cleanupScan}
+              busy={cleanupBusy}
+              error={cleanupError}
+              onRescan={rescanAll}
+              api={cleanupApi}
+              onExecuted={handleCleanupDone}
+              onOpenHistory={() => { setView('history'); loadCleanupHistory() }}
+            />
+          )}
+          {view === 'history' && (
+            <HistoryView
+              items={cleanupHistory}
+              busy={historyBusy}
+              error={historyError}
+              loaded={historyLoaded}
+              warning={historyWarning}
+              onReload={loadCleanupHistory}
+            />
+          )}
+          {view === 'trash' && (
+            <TrashWorkspace
+              trash={trash}
+              trashSettings={trashSettings}
+              trashBusy={trashBusy}
+              trashCheck={trashCheck}
+              canPurge={canPurge}
+              canRestoreTrash={canRestoreTrash}
+              onRetention={updateRetention}
+              onVerify={verifyTrash}
+              onRestore={restoreTrash}
+              onPurge={openPurgeFlow}
+            />
+          )}
+          {view === 'sessions' && (
+            <div className="cwc-sessions" aria-label="会话工作台">
+              {sessions !== null && (
+                <div className="cwc-sessions-tools">
+                  <span className="archv-count" title={groupByLineage ? '子代理与旁支会话折叠在父会话下，不计入此数' : undefined} aria-label={`${totalTopCount} 个会话`}>{totalTopCount}</span>
           <div ref={segRef} className='archv-seg' role='group' aria-label='管理工具'>
             <span ref={segThumbRef} className='archv-seg-thumb' aria-hidden='true' />
             <button
@@ -2141,9 +2309,9 @@ function SessionPanel({ workspacesSvc }) {
               {aa.settings.inactiveDays > 0 && <span className='archv-seg-dot' aria-hidden='true' />}
               自动归档{aa.settings.inactiveDays ? ` · ${aa.settings.inactiveDays}天` : ''}
             </button>
-          </div>
-        )}
-      </div>
+                  </div>
+                </div>
+              )}
       {error && (
         <div className="archv-err" role="alert">
           <span>{error}</span>
@@ -2165,7 +2333,7 @@ function SessionPanel({ workspacesSvc }) {
         </div>
       ) : (
         <>
-          <div className={'sess-fwrap' + (moreOpen ? ' sess-fmore-open' : '') + (filter === 'starred' || filter === 'empty' || filter === 'trash' ? ' sess-fsec-on' : '')}>
+          <div className={'sess-fwrap' + (moreOpen ? ' sess-fmore-open' : '') + (filter === 'starred' || filter === 'empty' ? ' sess-fsec-on' : '')}>
             <div className="sess-filter" role="tablist" aria-label="会话筛选">
               <button type="button" role="tab" aria-selected={filter === 'all'} className={'sess-fbtn' + (filter === 'all' ? ' sess-fbtn-on' : '')} onClick={() => { setFilter('all'); clearSel(); setConfirmBatch(false) }}>全部 ({totalTopCount})</button>
               <button type="button" role="tab" aria-selected={filter === 'active'} className={'sess-fbtn' + (filter === 'active' ? ' sess-fbtn-on' : '')} onClick={() => { setFilter('active'); clearSel(); setConfirmBatch(false) }}>活动 ({activeList.length})</button>
@@ -2173,9 +2341,8 @@ function SessionPanel({ workspacesSvc }) {
               <span className="sess-fmore" role="tablist" aria-label="更多会话筛选">
                 <button type="button" role="tab" aria-selected={filter === 'starred'} className={'sess-fbtn' + (filter === 'starred' ? ' sess-fbtn-on' : '')} onClick={() => { setFilter('starred'); clearSel(); setConfirmBatch(false) }}>已收藏 ({starredList.length})</button>
                 <button type="button" role="tab" aria-selected={filter === 'empty'} className={'sess-fbtn' + (filter === 'empty' ? ' sess-fbtn-on' : '')} onClick={() => { setFilter('empty'); clearSel(); setConfirmBatch(false) }}>空白 ({emptyList.length})</button>
-                <button type="button" role="tab" aria-selected={filter === 'trash'} className={'sess-fbtn' + (filter === 'trash' ? ' sess-fbtn-on' : '')} onClick={() => { setFilter('trash'); clearSel(); setConfirmBatch(false) }}>回收站 ({trash.length})</button>
               </span>
-              <button type="button" className="sess-farrow" aria-expanded={moreOpen} aria-label={moreOpen ? '收起更多筛选' : '展开更多筛选'} title={moreOpen ? '收起更多筛选' : '展开更多筛选（已收藏 / 空白 / 回收站）'} onClick={() => setMoreOpen(!moreOpen)}>
+              <button type="button" className="sess-farrow" aria-expanded={moreOpen} aria-label={moreOpen ? '收起更多筛选' : '展开更多筛选'} title={moreOpen ? '收起更多筛选' : '展开更多筛选（已收藏 / 空白）'} onClick={() => setMoreOpen(!moreOpen)}>
                 <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"/></svg>
               </button>
             </div>
@@ -2911,45 +3078,10 @@ function SessionPanel({ workspacesSvc }) {
           </div>
         </div>
       )}
-      {filter === 'trash' && <section className="dsm-trash" aria-label="回收站">
-        <div className="dsm-trash-h">
-          <h3>回收站</h3>
-          <span className="dsm-trash-count">{trash.length ? `（${trash.length} 个待清理）` : '（空）'}</span>
+            </div>
+          )}
         </div>
-        <div className="sess-tools">
-          <div className="sess-field">
-            <label htmlFor="dsm-retention">自动清理</label>
-            <select id="dsm-retention" value={trashSettings.retentionDays || 0} disabled={trashBusy !== null} onChange={(e) => updateRetention(e.target.value)}>
-              <option value="0">不自动清理</option><option value="7">保留 7 天</option><option value="30">保留 30 天</option><option value="90">保留 90 天</option>
-            </select>
-          </div>
-          <div className="sess-field"><label>数据检查</label><button type="button" className="archv-btn" disabled={trashBusy !== null} onClick={verifyTrash}>{trashBusy === '__verify' ? '校验中…' : '校验日志完整性'}</button></div>
-          <div className="sess-field"><label>永久清理</label><button type="button" className="archv-btn archv-del" disabled={trashBusy !== null || !trash.length || !canPurge.available} aria-disabled={!canPurge.available} title={!canPurge.available ? canPurge.reason : '物理删除这些日志，释放磁盘空间'} onClick={() => setPurgeTarget('__all')}>清空回收站</button></div>
-        </div>
-        {!canPurge.available && (
-          <div className="archv-empty" role="status">
-            {canPurge.reason}。回收站条目会一直保留，可随时恢复；当前 DSH 版本下移入回收站<b>不会释放磁盘空间</b>，会话日志仍完整保留在原工作区目录。
-          </div>
-        )}
-        <div className="dtl-note">回收站是软删除：日志仍留在原工作区目录。「彻底删除」时可先预览快照账本，显式勾选会话期间新建的文件一并清理；不勾选则只删会话日志。</div>
-        {trashCheck && <div className={trashCheck.missing ? 'archv-err' : 'archv-empty'} role="status">校验完成：{trashCheck.healthy} 条正常，{trashCheck.missing} 条日志缺失，{trashCheck.unverified || 0} 条无法直接核验。</div>}
-        {trash.length === 0 ? (
-          <div className="dsm-trash-empty">回收站为空。删除的会话会先进入这里，可恢复或彻底删除。</div>
-        ) : (
-          <div className="dsm-trash-list">
-            {trash.map((t) => (
-              <div key={t.sessionId} className="dsm-trash-row">
-                <span className="dsm-trash-name" title={t.sessionId}>{t.title || t.sessionId}</span>
-                <span className="dsm-trash-date">{fmtDate(t.deletedAt)}</span>
-                <span className="dsm-trash-actions">
-                  <button type="button" className="archv-btn" disabled={trashBusy !== null || !canRestoreTrash.available} title={!canRestoreTrash.available ? canRestoreTrash.reason : '恢复到删除前的位置与归档状态'} onClick={() => restoreTrash(t.sessionId)}>恢复</button>
-                  <button type="button" className="archv-btn archv-del" disabled={trashBusy !== null || !canPurge.available} title={!canPurge.available ? canPurge.reason : undefined} onClick={() => setPurgeTarget(t.sessionId)}>彻底删除</button>
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>}
+      </div>
       {purgeTarget && (
         <div className="dlg-backdrop" onClick={() => { if (trashBusy === null && !purgePreviewBusy) setPurgeTarget(null) }}>
           <div ref={dialogRef} className="dlg dsm-clean-dlg" role="alertdialog" aria-modal="true" aria-labelledby="dsm-purge-title" onClick={(e) => e.stopPropagation()}>
@@ -3043,6 +3175,17 @@ function SessionPanel({ workspacesSvc }) {
             </div>
           </div>
         </div>
+      )}
+      {purgeFlow && (
+        <CleanupPlanDialog
+          mode="purge"
+          request={{ mode: 'purge', purgeSessionIds: purgeFlow.sessionIds, titles: purgeFlow.titles }}
+          api={cleanupApi}
+          onClose={() => setPurgeFlow(null)}
+          onExecuted={handleCleanupDone}
+          onRescan={rescanAll}
+          onOpenHistory={() => { setPurgeFlow(null); setView('history') }}
+        />
       )}
     </div>
   )
@@ -3255,7 +3398,7 @@ function dsmNotify(text, kind) {
   if (dsmNotifySink && !sidebarAdapter.disabled) { try { dsmNotifySink(text, kind); return } catch (e) { /* fall through */ } }
   let done = false
   try { for (const fn of dsmNoticeHooks) { fn(text, kind); done = true } } catch (e) {}
-  if (!done) { try { console.warn('[dsh-sessios-delete] ' + text) } catch (e) {} }
+  if (!done) { try { console.warn('[dsh-sessions-delete] ' + text) } catch (e) {} }
 }
 function dsmOnNotice(fn) { dsmNoticeHooks.add(fn); return () => dsmNoticeHooks.delete(fn) }
 // 空白会话的侧栏显隐（3.8.1）：上游 sessionVisible() 只过滤「已知 blank 且非当前」
@@ -3488,7 +3631,7 @@ function createSidebarAdapter() {
         // 幂等维护（paint 不再跑），必须整体撤下，绝不能把半残行为留在
         // 官方 UI 上。
         dsmTeardownSidebarAug()
-        try { console.warn('[dsh-sessios-delete] 侧栏注入 adapter v' + SIDEBAR_ADAPTER_VERSION + ' 已停用：未识别到已知的 DSH 侧栏节点结构（上游可能已改版）') } catch (e) {}
+        try { console.warn('[dsh-sessions-delete] 侧栏注入 adapter v' + SIDEBAR_ADAPTER_VERSION + ' 已停用：未识别到已知的 DSH 侧栏节点结构（上游可能已改版）') } catch (e) {}
       }
     } else if (misses > 0) {
       misses = 0
@@ -4182,7 +4325,7 @@ function installSidebarStatusDots() {
   const debugOverflowOnce = (msg) => {
     if (overflowDebugged) return
     overflowDebugged = true
-    try { console.debug('[dsh-sessios-delete] 展开计数：' + msg) } catch (e) { /* 控制台不可用 */ }
+    try { console.debug('[dsh-sessions-delete] 展开计数：' + msg) } catch (e) { /* 控制台不可用 */ }
   }
   // 展开按钮的文案基线 / 上次写入值存在 dataset（而非 WeakMap）：HMR / 插件
   // 重装后新闭包里 WeakMap 是空的，会把「已扣减的文案」再当上游原文扣一次；
@@ -4513,7 +4656,7 @@ function installSidebarStatusDots() {
       })
     } catch (e) {
       // 非关键路径：失败就保持上游原样，不影响本次 paint 的其它注入（F5）。
-      try { console.debug('[dsh-sessios-delete] 展开计数校准跳过：' + (e && e.message)) } catch (e2) {}
+      try { console.debug('[dsh-sessions-delete] 展开计数校准跳过：' + (e && e.message)) } catch (e2) {}
     }
   }
   // 把计划落到按钮上：文案基线 / 上次写入值 / 口径版本都记在 dataset

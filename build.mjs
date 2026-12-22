@@ -78,7 +78,7 @@ await build({
   external: [...dshExternal, 'react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'scheduler'],
   define: buildStampDefine,
   banner: {
-    js: "window.__ModuleLoader__.load({ id: 'dsh-sessios-delete', factory: (require) => { var module = { exports: {} }; var exports = module.exports;",
+    js: "window.__ModuleLoader__.load({ id: 'dsh-sessions-delete', factory: (require) => { var module = { exports: {} }; var exports = module.exports;",
   },
   footer: {
     js: 'return module.exports; } });',

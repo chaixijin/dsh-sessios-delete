@@ -32,6 +32,7 @@ import { purgeSessionArtifacts, moveSessionToCwd } from './handle-era-ops.js'
 import { classifyLineage, emptyScanCandidate, isEmptyEventTypes, subagentDescendantsOf, EMPTY_DECODE_LIMIT } from './lineage.js'
 import { createCachedHintsReader, detectProjectionReadFace } from './projection-hints.js'
 import { analyzeTrashArtifacts, defaultRewindDir, MAX_CLEANUP_FILES } from './trash-artifacts.js'
+import { createCleanupCenter, runLegacyArtifactCleanup, defaultReadTrash as readCleanupTrash, defaultProjCacheDir } from './cleanup-center.js'
 
 // 构建指纹：build.mjs 以 define 在编译期注入；直接以源码运行（测试）时为 'dev'。
 // 用途：capabilities 带出 buildStamp，一眼判断「运行中的 host 是不是这份构建」——
@@ -39,7 +40,7 @@ import { analyzeTrashArtifacts, defaultRewindDir, MAX_CLEANUP_FILES } from './tr
 const BUILD_STAMP = typeof __BUILD_STAMP__ !== 'undefined' ? __BUILD_STAMP__ : 'dev'
 
 
-export const name = 'dsh-sessios-delete'
+export const name = 'dsh-sessions-delete'
 export const inject = ['webServer', 'workspaceRegistry', 'sessionPersistence', 'sessionQuery', 'storageDomain']
 
 const MAX_TITLE = 80
@@ -1194,46 +1195,14 @@ export function apply(ctx) {
   // artifact problems must be reported without turning a completed session
   // purge into an apparent failure.
   async function runArtifactCleanup(plan) {
-    const summary = { requested: plan.length, removed: 0, skipped: 0, failed: 0, items: [] }
-    let processed = 0
-    try {
-      if (!plan.length) return summary
-      const store = await readTrashStore()
-      const remaining = new Set(store.items.map((t) => String(t.sessionId)))
-      const doneSessions = [...new Set(plan.map((p) => p.sessionId).filter((sid) => !remaining.has(sid)))]
-      const fresh = await analyzeTrashArtifacts({
-        sessions: doneSessions.map((sid) => {
-          const item = plan.find((p) => p.sessionId === sid)
-          return { sessionId: sid, title: item.title, cwd: item.cwd }
-        }),
-        rewindRoot: defaultRewindDir(),
-      })
-      const rows = new Map()
-      for (const s of fresh.sessions) for (const f of s.files) rows.set(s.sessionId + '\0' + artifactPathKey(f.path), f)
-      for (let i = 0; i < plan.length; i++) {
-        processed = i + 1
-        const item = plan[i]
-        const base = { sessionId: item.sessionId, path: item.path, name: item.name }
-        if (remaining.has(item.sessionId)) { summary.skipped++; summary.items.push({ ...base, status: 'skipped', reason: 'session-not-purged' }); continue }
-        const row = rows.get(item.sessionId + '\0' + artifactPathKey(item.path))
-        if (!row || row.allowed !== true || !row.sha256) { summary.skipped++; summary.items.push({ ...base, status: 'skipped', reason: row ? row.reason : 'ledger-unavailable' }); continue }
-        if (row.sha256 !== item.sha256) { summary.skipped++; summary.items.push({ ...base, status: 'skipped', reason: 'changed' }); continue }
-        try { await unlink(row.path) } catch (e) {
-          if (e && e.code === 'ENOENT') { summary.skipped++; summary.items.push({ ...base, status: 'skipped', reason: 'gone' }) }
-          else { summary.failed++; summary.items.push({ ...base, status: 'failed', reason: 'unlink-failed', error: String((e && e.message) || e) }) }
-          continue
-        }
-        summary.removed++
-        summary.items.push({ ...base, status: 'removed' })
-      }
-    } catch (e) {
-      for (let i = processed; i < plan.length; i++) {
-        const item = plan[i]
-        summary.failed++
-        summary.items.push({ sessionId: item.sessionId, path: item.path, name: item.name, status: 'failed', reason: 'cleanup-error', error: String((e && e.message) || e) })
-      }
-    }
-    return summary
+    // Shares the hardened runner with the v4 cleanup center: after the session
+    // purge, each target is lstat'ed, realpath-checked and re-hashed immediately
+    // before its own unlink (never trusting a hash from before the purge).
+    return runLegacyArtifactCleanup(plan, {
+      readTrash: async () => readTrashStore(),
+      analyze: analyzeTrashArtifacts,
+      rewindRoot: defaultRewindDir(),
+    })
   }
 
   // ---- "move conversation between workspaces" helper -----------------------
@@ -1580,7 +1549,7 @@ export function apply(ctx) {
       queueRunning = false
     }
     if (notes.length > 0) {
-      try { for (const n of notes) console.warn('[dsh-sessios-delete] ' + n) } catch (e) { /* ignore */ }
+      try { for (const n of notes) console.warn('[dsh-sessions-delete] ' + n) } catch (e) { /* ignore */ }
     }
     void reason
     return { ran: true, moved, kept: (await pendingMoves.list()).length }
@@ -2312,8 +2281,65 @@ export function apply(ctx) {
     }
   }
 
+  // ---- v4 cleanup center ----------------------------------------------------
+  // Scans are read-only evidence; plans are short-lived single-use capabilities;
+  // execute always rescans from disk/state and verifies every file again right
+  // before unlinking it. Purges go through purgeFromTrash + cascadeTrashChildren,
+  // the same unique permanent-delete path used by trash/purge and expiry.
+  async function purgeForCleanup(sid) {
+    const out = await purgeFromTrash(sid)
+    metaCache.invalidate(sid)
+    try { await titleIndex.remove([sid]) } catch (e) { /* 索引清理失败不阻塞删除结果 */ }
+    try { await emptyIndex.remove([sid]) } catch (e) { /* 同上 */ }
+    const cascadedIds = []
+    const cascadeFailures = []
+    const cascaded = await cascadeTrashChildren(sid, async (kid) => {
+      const r = await purgeFromTrash(kid)
+      try { await titleIndex.remove([kid]) } catch (e) {}
+      try { await emptyIndex.remove([kid]) } catch (e) {}
+      return r
+    })
+    for (const res of cascaded) {
+      if (res && res.ok) cascadedIds.push(res.sessionId)
+      else cascadeFailures.push({ sessionId: res && res.sessionId, error: (res && res.error) || 'cascade purge failed' })
+    }
+    return { ...out, cascadedIds, cascadeFailures }
+  }
+  const cleanupCenter = createCleanupCenter({
+    rewindRoot: defaultRewindDir(),
+    projcacheDir: defaultProjCacheDir(),
+    stateDir: STATE_DIR,
+    historyFile: process.env.DSH_SESSIONS_MANAGER_CLEANUP_HISTORY || join(STATE_DIR, 'cleanup-history.json'),
+    readTrash: async () => readCleanupTrash(TRASH_DIR),
+    listLiveSessionIds: async () => {
+      const entries = await persistence.listEntries()
+      return (Array.isArray(entries) ? entries : []).map((entry) => String(entry.id))
+    },
+    purgeSession: purgeForCleanup,
+  })
+
   ctx.effect(() => {
     const disposers = []
+
+    // ---- v4 cleanup center routes --------------------------------------------
+    const cleanupRoute = (path, handler) => {
+      disposers.push(ctx.webServer.register({
+        kind: 'exact',
+        path,
+        handler: async (req, res) => {
+          try {
+            const body = await readJsonBody(req)
+            json(res, await handler(body))
+          } catch (e) {
+            json(res, { ok: false, code: e && e.code, error: String((e && e.message) || e) }, errorStatus(e))
+          }
+        },
+      }))
+    }
+    cleanupRoute('/archived-sessions/cleanup/scan', async () => cleanupCenter.scan())
+    cleanupRoute('/archived-sessions/cleanup/plan', async (body) => cleanupCenter.plan(body))
+    cleanupRoute('/archived-sessions/cleanup/execute', async (body) => cleanupCenter.execute(body))
+    cleanupRoute('/archived-sessions/cleanup/history', async () => cleanupCenter.history())
 
     if (typeof ctx.on === 'function') disposers.push(ctx.on('session/event', (session, event) => {
       if (event && event.type === 'session/title' && event.data && typeof event.data.title === 'string') {
@@ -3312,5 +3338,5 @@ export function apply(ctx) {
     }))
 
     return () => { for (const d of disposers) d() }
-  }, 'dsh-sessios-delete: routes')
+  }, 'dsh-sessions-delete: routes')
 }
