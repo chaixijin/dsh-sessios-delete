@@ -56,7 +56,21 @@ Only individual files recorded by a ledger are evaluated. The plugin does not in
 
 ## Install
 
-Requires DeepSeek Harness `^0.3.0-rc.4`; tested on DSH `0.3.0-rc.4`. npm package: [dsh-sessions-delete](https://www.npmjs.com/package/dsh-sessions-delete).
+Requires DeepSeek Harness `^0.3.0-rc.4`; tested on DSH `0.3.0-rc.4`.
+
+**The npm 4.2.0 release is not published yet.** For now, install the same version through DSH's built-in discovery index; it is pinned to a Git commit.
+
+### Install from the DSH discovery page (available now)
+
+Index URL:
+
+```text
+https://chaixijin.github.io/dsh-sessios-delete/market/index.json
+```
+
+1. In DSH, open **Plugins**, expand **Experimental plugins**, and enable **Custom plugin index**.
+2. Open **Discover** next to **Installed**, choose **Add index source**, and paste the URL above.
+3. Find **Session cleanup center**, confirm the source is `chaixijin/dsh-sessios-delete`, and install `4.2.0` (pinned Git commit `46de4ae`).
 
 Do not enable it together with the original `dsh-sessions-manager` or the earlier local 3.10 fork under the misspelled package name: they expose the same routes and share the recycle-bin index. Uninstalling an old plugin does not delete sessions or recycle-bin contents.
 
@@ -64,9 +78,6 @@ Do not enable it together with the original `dsh-sessions-manager` or the earlie
 # Remove the old plugin(s) you actually installed; this does not delete sessions
 dsh plugin --profile desktop remove dsh-sessions-manager
 dsh plugin --profile desktop remove dsh-sessios-delete  # if the earlier local 3.10 fork was installed
-
-# Install the npm release; pin it as dsh-sessions-delete@4.2.0 if needed
-dsh plugin --profile desktop add dsh-sessions-delete
 ```
 
 Restart DSH, then open **Settings → Session Manager**. For the web build, replace `desktop` with your profile. If an update still hits an old Host route error (for example 405 from Open containing folder), restart DSH and scan again.

@@ -56,7 +56,21 @@ DeepSeek Harness（DSH）的会话清理插件：把回收站、无主账本和�
 
 ## 安装
 
-需要 DeepSeek Harness `^0.3.0-rc.4`，已在 DSH `0.3.0-rc.4` 上测试。npm 包：[dsh-sessions-delete](https://www.npmjs.com/package/dsh-sessions-delete)。
+需要 DeepSeek Harness `^0.3.0-rc.4`，已在 DSH `0.3.0-rc.4` 上测试。
+
+**npm 4.2.0 尚未发布。** 现在可先通过 DSH 内置的「发现」索引安装同一版本，索引指向 Git 固定提交。
+
+### 从 DSH 发现页安装（当前可用）
+
+索引地址：
+
+```text
+https://chaixijin.github.io/dsh-sessios-delete/market/index.json
+```
+
+1. 在 DSH 的 **插件** 页展开 **实验性插件**，开启 **自定义插件索引**。
+2. 打开 **已安装** 旁的 **发现**，选择 **添加索引源**，粘贴上面的地址。
+3. 找到 **会话清理中心**，确认来源是 `chaixijin/dsh-sessios-delete`，再安装 `4.2.0`（Git 固定提交 `46de4ae`）。
 
 不要同时启用原 `dsh-sessions-manager` 或此前误拼包名的 3.10 本地分支：路由相同，并共用同一份回收站索引。卸载旧插件不会删除会话或回收站。
 
@@ -64,9 +78,6 @@ DeepSeek Harness（DSH）的会话清理插件：把回收站、无主账本和�
 # 按实际装过的旧包卸载；只是卸载，不删会话
 dsh plugin --profile desktop remove dsh-sessions-manager
 dsh plugin --profile desktop remove dsh-sessios-delete  # 若装过 3.10 本地分支
-
-# 安装 npm 发布版；需要固定版本时写 dsh-sessions-delete@4.2.0
-dsh plugin --profile desktop add dsh-sessions-delete
 ```
 
 安装后重启 DSH，进入 **设置 → 会话管理**。Web 版把 `desktop` 换成实际 profile。如果更新后仍遇到旧 Host 的路由错误（例如打开文件夹返回 405），重启 DSH 并重新扫描。

@@ -2,7 +2,8 @@
 
 ## 4.2.0 — npm 发布版与插件详情
 
-- 首次以 `dsh-sessions-delete@4.2.0` 发布到 npm；安装方式改为 `dsh plugin --profile desktop add dsh-sessions-delete`，通过 `engines.dsh` 声明需要 DSH `^0.3.0-rc.4`。README 改成 npm 消费者指引，本地源码安装另列。
+- 为 `dsh-sessions-delete@4.2.0` 准备 npm 发布元数据，通过 `engines.dsh` 声明需要 DSH `^0.3.0-rc.4`。npm 4.2.0 尚未发布（registry 发布仍被 2FA 校验阻挡）；当前可用自托管的格式 1 发现索引安装，索引把该版本固定到 Git 提交 `46de4ae`。
+- 发布 DSH 格式 1 发现索引 `docs/market/index.json`（由 GitHub Pages 提供 HTTPS），含中英标题和描述；已由 DSH 0.3.0-rc.4 自带的 `parseMarketIndex` 校验。README 补充发现页安装步骤和当前 npm 状态。
 - 添加中英本地化标题和描述（`locale/en.json`、`locale/zh.json`）、原创 36×36 透明图标 `icon.svg`、以及 640×300 文字无关的功能详情图 `docs/preview.svg`；DSH 插件详情通过 `meta.detail` 显示对应文档。
 - `package.json` 补充 `exports` 的 `./icon` 与 `./locale/*.json`，把图标、本地化、详情文档收入发布包，并补全 author、homepage、bugs 和 publishConfig。
 - 修复 CI 中 host bundle id 仍断言旧名 `dsh-sessios-delete` 的检查，改为 `dsh-sessions-delete`。
